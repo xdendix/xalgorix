@@ -198,12 +198,15 @@ func (a *Agent) buildPlanTool(args map[string]string) (tools.Result, error) {
 		sb.WriteString(fmt.Sprintf("\nCoverage floor: appended %d required-class tasks (%s). Every vulnerability class is tested before finish; these tasks close only on engine-verified endpoint x class coverage.\n", len(floorClasses), strings.Join(floorClasses, ", ")))
 	}
 	if carry.hadSettled() {
-		sb.WriteString("\n" + carry.summary())
+		sb.WriteByte('\n')
+		sb.WriteString(carry.summary())
 	}
 	if len(warnings) > 0 {
 		sb.WriteString("\nWarnings:\n")
 		for _, w := range warnings {
-			sb.WriteString("  - " + w + "\n")
+			sb.WriteString("  - ")
+			sb.WriteString(w)
+			sb.WriteByte('\n')
 		}
 	}
 	pending, active, completed, skipped := plan.Counts()

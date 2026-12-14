@@ -185,7 +185,8 @@ func formatIncompleteSummary(status string, reasons []string) string {
 	if status == CompletionStatusIncomplete {
 		b.WriteString("Coverage note: the scan finished before every planned check ran, so areas that weren't tested may still have issues. Remaining:")
 		for _, r := range reasons {
-			b.WriteString("\n  • " + customerReason(r))
+			b.WriteString("\n  • ")
+			b.WriteString(customerReason(r))
 		}
 		b.WriteString("\nResume or re-run the scan to cover them.")
 		return b.String()

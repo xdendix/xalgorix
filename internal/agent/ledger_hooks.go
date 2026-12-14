@@ -186,7 +186,9 @@ Do not delegate three generic scans or duplicate your own work.`)
 		contextParts = append(contextParts, "representative surface: "+strings.Join(state.DiscoveredEndpoints[:end], ", "))
 	}
 	if len(contextParts) > 0 {
-		b.WriteString("\nCurrent context: " + strings.Join(contextParts, "; ") + ".")
+		b.WriteString("\nCurrent context: ")
+		b.WriteString(strings.Join(contextParts, "; "))
+		b.WriteByte('.')
 	}
 	return b.String()
 }

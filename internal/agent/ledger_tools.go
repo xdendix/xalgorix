@@ -297,7 +297,8 @@ func (a *Agent) readLedgerTool(args map[string]string) (tools.Result, error) {
 		for _, h := range sched {
 			b.WriteString(fmt.Sprintf("• %s [%s] %s%s conf=%.2f", h.ID, h.Status, h.VulnClass, formatLoc(h), h.Confidence))
 			if h.NextAction != "" {
-				b.WriteString(" → " + h.NextAction)
+				b.WriteString(" → ")
+				b.WriteString(h.NextAction)
 			}
 			b.WriteString("\n")
 		}

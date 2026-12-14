@@ -541,8 +541,12 @@ func writeBatchSection(out *strings.Builder, title string, lines []string) {
 	if len(lines) == 0 {
 		return
 	}
-	out.WriteString("\n" + title + "\n")
+	out.WriteByte('\n')
+	out.WriteString(title)
+	out.WriteByte('\n')
 	for _, ln := range lines {
-		out.WriteString("  " + ln + "\n")
+		out.WriteString("  ")
+		out.WriteString(ln)
+		out.WriteByte('\n')
 	}
 }

@@ -17,7 +17,9 @@ func newCarryOverAgent(t *testing.T, paths ...string) (*Agent, func(...string)) 
 		var sb strings.Builder
 		sb.WriteString("## Endpoint Inventory\n")
 		for _, p := range paths {
-			sb.WriteString("- " + p + "\n")
+			sb.WriteString("- ")
+			sb.WriteString(p)
+			sb.WriteByte('\n')
 		}
 		inventory = sb.String()
 		state.DiscoveredEndpoints = append([]string(nil), paths...)

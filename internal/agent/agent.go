@@ -1147,7 +1147,9 @@ func (a *Agent) specialistLaneBrief(profile specialistProfile) (string, []string
 		for _, s := range skills {
 			quoted = append(quoted, strconv.Quote(s))
 		}
-		b.WriteString("\nLane methodology: load read_skill(name=" + strings.Join(quoted, "), then read_skill(name=") + ") before your first probe.")
+		b.WriteString("\nLane methodology: load read_skill(name=")
+		b.WriteString(strings.Join(quoted, "), then read_skill(name="))
+		b.WriteString(") before your first probe.")
 	}
 	return b.String(), ids
 }
@@ -3245,7 +3247,7 @@ func (a *Agent) authGuidance() string {
 	sort.Strings(names)
 	var curlHdrs strings.Builder
 	for _, n := range names {
-		curlHdrs.WriteString(fmt.Sprintf(" -H %q", n+": "+headers[n]))
+		fmt.Fprintf(&curlHdrs, " -H %q", n+": "+headers[n])
 	}
 	return fmt.Sprintf(`
 ## AUTHENTICATED SESSION (operator-supplied)
@@ -3271,7 +3273,7 @@ func (a *Agent) secondAccountGuidance() string {
 	sort.Strings(names)
 	var curlHdrs strings.Builder
 	for _, n := range names {
-		curlHdrs.WriteString(fmt.Sprintf(" -H %q", n+": "+headers[n]))
+		fmt.Fprintf(&curlHdrs, " -H %q", n+": "+headers[n])
 	}
 	return fmt.Sprintf(`
 ## SECOND ACCOUNT (operator-supplied) — PROVE IDOR/BOLA

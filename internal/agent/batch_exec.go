@@ -108,7 +108,7 @@ func (a *Agent) batchExecTool(args map[string]string) (tools.Result, error) {
 		} else {
 			header += " " + batchExecFirstLine(cmd, 100)
 		}
-		out.WriteString(header + "\n")
+		out.WriteString(header);out.WriteString("\n")
 		if cmd == "" {
 			out.WriteString("(skipped: empty command)\n\n")
 			continue
@@ -121,7 +121,8 @@ func (a *Agent) batchExecTool(args map[string]string) (tools.Result, error) {
 		// the agent's per-call consecutive-blocked-call counter.
 		if reason, isBlocked := a.firstToolBlockReason("terminal_execute", map[string]string{"command": cmd}); isBlocked {
 			blocked++
-			out.WriteString(batchExecCap(reason, batchExecPerOutputCap) + "\n\n")
+			out.WriteString(batchExecCap(reason, batchExecPerOutputCap))
+			out.WriteString("\n\n")
 			continue
 		}
 
@@ -135,7 +136,8 @@ func (a *Agent) batchExecTool(args map[string]string) (tools.Result, error) {
 		if err != nil {
 			body = "error: " + err.Error()
 		}
-		out.WriteString(batchExecCap(body, batchExecPerOutputCap) + "\n\n")
+		out.WriteString(batchExecCap(body, batchExecPerOutputCap))
+		out.WriteString("\n\n")
 	}
 
 	return tools.Result{
