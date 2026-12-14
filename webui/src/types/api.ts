@@ -5,6 +5,7 @@ export interface VulnSummary {
   id: string;
   source_scan_id?: string;
   title: string;
+  vuln_class?: string;
   severity: string;
   target?: string;
   endpoint: string;
@@ -49,6 +50,7 @@ export interface WSEvent {
   sub_target_total?: number;
   parent_target?: string;
   current_phase?: number;
+  result_meta?: Record<string, unknown>;
 }
 
 export interface AssessmentOutcome {

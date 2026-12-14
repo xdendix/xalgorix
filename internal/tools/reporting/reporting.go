@@ -68,6 +68,7 @@ type Vulnerability struct {
 	Replaces          *FindingIdentity `json:"replaces,omitempty"`
 	ID                string           `json:"id"`
 	Title             string           `json:"title"`
+	VulnClass         string           `json:"vuln_class,omitempty"`
 	Severity          string           `json:"severity"`
 	OriginalSeverity  string           `json:"original_severity,omitempty"` // if auto-downgraded
 	Description       string           `json:"description"`
@@ -485,7 +486,7 @@ func reportVulnWithContextIDAndVerifier(contextID string, verifier FindingVerifi
 	// positive DISPROOF from the independent verifier still drops the finding
 	// earlier, so this only rescues the inconclusive/absent-verifier case.
 	verifierProven := browserXSSProven
-	cls := reportVulnClass(title, args["description"], args["cwe_id"])
+	cls := reportVulnClassForHypothesis(contextID, args["hypothesis_id"], title, args["description"], args["cwe_id"])
 	if cls != "" {
 		vp := ""
 		if cls == "lfi" {
@@ -891,6 +892,7 @@ If you cannot exploit it, downgrade severity to 'info' and report as information
 
 	vuln := Vulnerability{
 		Title:              title,
+		VulnClass:          cls,
 		Severity:           severity,
 		OriginalSeverity:   originalSeverity,
 		Description:        args["description"],
@@ -1063,15 +1065,18 @@ func linkFindingToLedger(contextID, findingID, hypID string) string {
 // hypothesisClassesForReportClass maps a finding's report class to the
 // ledger hypothesis classes that share its root cause.
 var hypothesisClassesForReportClass = map[string][]string{
-	"rce":  {"rce", "cmdi", "deserialization"},
-	"sqli": {"sqli", "nosqli"},
-	"ssti": {"ssti"},
-	"xxe":  {"xxe"},
-	"lfi":  {"path_traversal", "lfi", "file_disclosure"},
-	"xss":  {"xss", "dom-xss"},
-	"csrf": {"csrf"},
-	"ssrf": {"ssrf"},
-	"idor": {"idor", "privilege-escalation"},
+	"rce":            {"rce", "cmdi", "deserialization"},
+	"sqli":           {"sqli", "nosqli"},
+	"ssti":           {"ssti"},
+	"xxe":            {"xxe"},
+	"lfi":            {"path_traversal", "lfi", "file_disclosure"},
+	"xss":            {"xss", "dom-xss"},
+	"csrf":           {"csrf"},
+	"ssrf":           {"ssrf"},
+	"idor":           {"idor", "privilege-escalation"},
+	"bola":           {"bola", "idor"},
+	"bfla":           {"bfla", "privilege-escalation"},
+	"access-control": {"idor", "bola", "bfla"},
 }
 
 // hypothesisHasFindingLink reports whether a hypothesis already carries a
@@ -2106,12 +2111,36 @@ func reportVulnClass(title, description, cwe string) string {
 	case strings.Contains(lower, "bfla") || strings.Contains(lower, "broken function level"):
 		return "bfla"
 	case strings.Contains(lower, "idor") || strings.Contains(lower, "insecure direct object") ||
-		strings.Contains(lower, "broken access control") ||
-		strings.Contains(c, "639") || strings.Contains(c, "862") || strings.Contains(c, "863") ||
-		strings.Contains(c, "566") || strings.Contains(c, "285") || strings.Contains(c, "284"):
+		strings.Contains(c, "639"):
 		return "idor"
+	case strings.Contains(lower, "broken access control") ||
+		strings.Contains(c, "862") || strings.Contains(c, "863") ||
+		strings.Contains(c, "566") || strings.Contains(c, "285") || strings.Contains(c, "284"):
+		return "access-control"
 	}
 	return ""
+}
+
+func reportVulnClassForHypothesis(contextID, hypothesisID, title, description, cwe string) string {
+	hypothesisID = strings.TrimSpace(hypothesisID)
+	if hypothesisID != "" {
+		if sc := scanctx.Get(contextID); sc != nil && sc.Ledger != nil {
+			if h, ok := sc.Ledger.Get(hypothesisID); ok {
+				switch strings.ToLower(strings.TrimSpace(h.VulnClass)) {
+				case "auth-bypass", "bola", "bfla", "idor":
+					return strings.ToLower(strings.TrimSpace(h.VulnClass))
+				}
+			}
+		}
+	}
+	return reportVulnClass(title, description, cwe)
+}
+
+// ClassifyVulnerability returns the canonical vulnerability class used by
+// reporting and the UI. It is also used to populate the class for legacy
+// findings that predate the structured vuln_class field.
+func ClassifyVulnerability(title, description, cwe string) string {
+	return reportVulnClass(title, description, cwe)
 }
 
 // hasConcreteRCEExecutionProof is the fail-closed proof contract for RCE,
@@ -2269,7 +2298,7 @@ func canonicalVerifierClass(class string) string {
 	case strings.Contains(c, "auth-bypass"), strings.Contains(c, "authentication-bypass"),
 		strings.Contains(c, "auth-enforcement-bypass"), strings.Contains(c, "forced-browsing"):
 		return "auth-bypass"
-	case c == "bola", c == "bfla", c == "idor",
+	case c == "bola", c == "bfla", c == "idor", c == "access-control",
 		strings.Contains(c, "broken-object"), strings.Contains(c, "broken-function"):
 		return "idor"
 	default:

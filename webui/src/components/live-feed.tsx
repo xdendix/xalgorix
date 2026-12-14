@@ -124,6 +124,7 @@ export function LiveEventRow({ event }: { event: FeedEvent }) {
     !!event.output ||
     !!event.tool_args ||
     !!event.error ||
+    (event.result_meta && Object.keys(event.result_meta).length > 0) ||
     (event.vulns && event.vulns.length > 0);
   const ts = event.timestamp
     ? new Date(event.timestamp).toLocaleTimeString()
@@ -178,6 +179,11 @@ export function LiveEventRow({ event }: { event: FeedEvent }) {
           {event.tool_args && Object.keys(event.tool_args).length > 0 && (
             <pre className="rounded border border-border bg-muted/40 p-2 text-[11px] mono whitespace-pre-wrap break-words">
               {JSON.stringify(event.tool_args, null, 2)}
+            </pre>
+          )}
+          {event.result_meta && Object.keys(event.result_meta).length > 0 && (
+            <pre className="rounded border border-border bg-muted/40 p-2 text-[11px] mono whitespace-pre-wrap break-words">
+              Result metadata: {JSON.stringify(event.result_meta, null, 2)}
             </pre>
           )}
           {event.output && (

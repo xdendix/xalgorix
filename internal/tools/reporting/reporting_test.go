@@ -2945,7 +2945,7 @@ func TestReportVulnClass(t *testing.T) {
 		{"IDOR on /api/orders exposes other users' data", "insecure direct object reference", "CWE-639", "idor"},
 		{"BOLA: any authenticated user reads any order", "broken object level authorization", "", "bola"},
 		{"BFLA: regular user calls an admin action", "broken function level authorization", "", "bfla"},
-		{"Broken access control on /admin", "", "CWE-285", "idor"},
+		{"Broken access control on /admin", "", "CWE-285", "access-control"},
 		{"Authentication enforcement bypass at /Api/admin", "unauthenticated variant reaches a protected handler", "CWE-288", "auth-bypass"},
 		{"Auth bypass via case-variant path", "", "", "auth-bypass"},
 		{"Forced browsing to /admin dashboard", "", "CWE-425", "auth-bypass"},
@@ -2959,6 +2959,23 @@ func TestReportVulnClass(t *testing.T) {
 		if got := reportVulnClass(c.title, c.desc, c.cwe); got != c.want {
 			t.Errorf("reportVulnClass(%q,%q,%q) = %q, want %q", c.title, c.desc, c.cwe, got, c.want)
 		}
+	}
+}
+
+func TestReportVulnClassUsesLinkedAuthorizationHypothesis(t *testing.T) {
+	sc := scanctx.New("report-class-from-hypothesis", "")
+	scanctx.Activate(sc)
+	defer scanctx.Deactivate(sc.ID)
+	h := sc.Ledger.Upsert(scanctx.Hypothesis{
+		Title:     "role B can access role A's order",
+		VulnClass: "bola",
+		Endpoint:  "/api/orders/1042",
+		Origin:    "authz_matrix",
+	})
+
+	got := reportVulnClassForHypothesis(sc.ID, h.ID, "Unauthorized order access", "A user can access a restricted order", "")
+	if got != "bola" {
+		t.Fatalf("reportVulnClassForHypothesis = %q, want bola", got)
 	}
 }
 

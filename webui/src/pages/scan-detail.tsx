@@ -30,6 +30,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { ScanStatusPill } from "@/components/scan-status-pill";
 import { SeverityBadge } from "@/components/severity-badge";
+import { FindingClassBadge } from "@/components/finding-class-badge";
 import { Markdown } from "@/components/markdown";
 import { VerificationBadge } from "@/components/verification-badge";
 import {
@@ -863,6 +864,7 @@ function FindingsTab({
                     <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <SeverityBadge severity={f.severity} />
+                        <FindingClassBadge vulnClass={f.vuln_class} />
                         <h3 className="font-medium text-foreground">{f.title}</h3>
                         {f.cve && (
                           <Badge variant="outline" className="mono">
@@ -1035,6 +1037,7 @@ function FindingDetailsDialog({
             <DialogHeader className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 pr-8">
                 <SeverityBadge severity={finding.severity} />
+                <FindingClassBadge vulnClass={finding.vuln_class} />
                 {finding.cve && (
                   <Badge variant="outline" className="mono">
                     {finding.cve}

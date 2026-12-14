@@ -537,6 +537,7 @@ type VulnSummary struct {
 	ID                 string                     `json:"id"`
 	SourceScanID       string                     `json:"source_scan_id,omitempty"`
 	Title              string                     `json:"title"`
+	VulnClass          string                     `json:"vuln_class,omitempty"`
 	Severity           string                     `json:"severity"`
 	Target             string                     `json:"target,omitempty"`
 	Endpoint           string                     `json:"endpoint"`

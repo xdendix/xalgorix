@@ -18,10 +18,15 @@ import (
 
 // vulnToSummary converts a reporting.Vulnerability to a VulnSummary with all fields.
 func vulnToSummary(v reporting.Vulnerability) VulnSummary {
+	vulnClass := strings.TrimSpace(v.VulnClass)
+	if vulnClass == "" {
+		vulnClass = reporting.ClassifyVulnerability(v.Title, v.Description, v.CWE)
+	}
 	return VulnSummary{
 		Replaces:           v.Replaces,
 		ID:                 v.ID,
 		Title:              v.Title,
+		VulnClass:          vulnClass,
 		Severity:           v.Severity,
 		Target:             v.Target,
 		Endpoint:           v.Endpoint,

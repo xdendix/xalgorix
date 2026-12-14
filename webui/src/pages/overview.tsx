@@ -24,6 +24,7 @@ import { MetricCard } from "@/components/metric-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { SeverityBadge } from "@/components/severity-badge";
+import { FindingClassBadge } from "@/components/finding-class-badge";
 import { ScanStatusPill } from "@/components/scan-status-pill";
 import { EmptyState, ErrorState } from "@/components/states";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -464,6 +465,7 @@ export default function OverviewPage() {
                       >
                         <div className="flex items-center gap-2">
                           <SeverityBadge severity={vuln.severity} />
+                          <FindingClassBadge vulnClass={vuln.vuln_class} />
                           <span className="text-sm font-medium truncate">
                             {vuln.title}
                           </span>

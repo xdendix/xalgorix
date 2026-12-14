@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SeverityBadge } from "@/components/severity-badge";
+import { FindingClassBadge } from "@/components/finding-class-badge";
 import { VerificationBadge } from "@/components/verification-badge";
 import { EmptyState } from "@/components/states";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -107,6 +108,7 @@ export default function FindingsPage() {
       const q = query.toLowerCase();
       return (
         (f.title || "").toLowerCase().includes(q) ||
+        (f.vuln_class || "").toLowerCase().includes(q) ||
         (f.endpoint || "").toLowerCase().includes(q) ||
         (f.scan_target || "").toLowerCase().includes(q) ||
         (f.cve || "").toLowerCase().includes(q) ||
@@ -355,6 +357,7 @@ export default function FindingsPage() {
                     <Link to={`/scans/${f.scan_id}`} className="block flex-1 min-w-0">
                       <div className="flex flex-wrap items-start gap-2">
                         <SeverityBadge severity={f.severity} />
+                        <FindingClassBadge vulnClass={f.vuln_class} />
                         <p className="flex-1 font-medium text-foreground truncate">
                           {f.title}
                         </p>
