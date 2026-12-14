@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -39,8 +41,21 @@ type authzIdentity struct {
 type authzResult struct {
 	identity authzIdentity
 	resp     *httpclient.RawResponse
+	mutation *httpclient.RawResponse
 	err      error
 }
+
+var (
+	uuidDynamicRe      = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b`)
+	isoTimeDynamicRe   = regexp.MustCompile(`(?i)\b\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:?\d{2})\b`)
+	requestTokenRe     = regexp.MustCompile(`(?i)\b(?:nonce|csrf[_-]?token|request[_-]?id|trace[_-]?id|correlation[_-]?id|session[_-]?id)\s*[=:]\s*[a-z0-9._~+/-]+\b`)
+	jwtDynamicRe       = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
+	dynamicVolatileKey = map[string]bool{
+		"timestamp": true, "createdat": true, "updatedat": true, "modifiedat": true,
+		"nonce": true, "csrftoken": true, "requestid": true, "traceid": true,
+		"correlationid": true, "sessionid": true, "sessiontoken": true, "etag": true,
+	}
+)
 
 // registerAuthzMatrixTool registers the Agent-bound authz_matrix tool. It is
 // Agent-bound (not a standalone package) because it needs BOTH configured
@@ -94,6 +109,9 @@ func (a *Agent) authzMatrixTool(args map[string]string) (tools.Result, error) {
 			}
 		}
 	}
+	if credential := conflictingCredentialHeader(extra); credential != "" {
+		return tools.Result{Error: fmt.Sprintf("headers must not contain credential header %q; identity credentials come from role A, role B, and HAR session configuration", credential)}, nil
+	}
 
 	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
 		rawURL = "https://" + rawURL
@@ -109,8 +127,12 @@ func (a *Agent) authzMatrixTool(args map[string]string) (tools.Result, error) {
 	}
 
 	identities := a.authzIdentities()
+	identities, duplicateIdentities := deduplicateAuthzIdentities(identities)
 	if len(identities) < 2 {
-		return tools.Result{Output: "authz_matrix needs at least two identities to compare, but this scan only has anonymous access configured. Provide a primary session — configure target auth, or run ingest_har on a logged-in HAR to register one — and ideally a second account, so the matrix can reveal a cross-identity access-control difference."}, nil
+		return tools.Result{
+			Output:   "authz_matrix needs at least two distinct identities to compare. The configured accounts resolve to the same credentials or only anonymous access is available.",
+			Metadata: map[string]any{"duplicate_identitities": duplicateIdentities},
+		}, nil
 	}
 
 	var delay time.Duration
@@ -118,6 +140,19 @@ func (a *Agent) authzMatrixTool(args map[string]string) (tools.Result, error) {
 		delay = a.scanCtx.RequestRatePolicy().Delay()
 	}
 	results := make([]authzResult, 0, len(identities))
+	mutating := isMutatingMethod(method)
+	mutationBaseline := (*httpclient.RawResponse)(nil)
+	if mutating {
+		for _, id := range identities {
+			if id.role == "role-a" {
+				mutationBaseline, _ = a.sendRaw(httpclient.RawRequest{
+					Method: "GET", URL: u.String(), Headers: mergeHeaders(extra, id.headers),
+					FollowRedirects: false, TimeoutSec: 30,
+				})
+				break
+			}
+		}
+	}
 	for i, id := range identities {
 		if a.ctx != nil && a.ctx.Err() != nil {
 			return tools.Result{Error: "scan canceled during authorization matrix"}, nil
@@ -133,10 +168,16 @@ func (a *Agent) authzMatrixTool(args map[string]string) (tools.Result, error) {
 			FollowRedirects: false, // observe 3xx→login as a restriction signal
 			TimeoutSec:      30,
 		})
-		results = append(results, authzResult{identity: id, resp: resp, err: sErr})
+		result := authzResult{identity: id, resp: resp, err: sErr}
+		if mutating && sErr == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 400 {
+			result.mutation = a.recheckMutation(u.String(), extra, id.headers)
+		}
+		results = append(results, result)
 	}
 
-	return a.analyzeAuthzMatrix(u, method, parameter, expect, results), nil
+	res := a.analyzeAuthzMatrix(u, method, parameter, expect, mutationBaseline, results)
+	res.Metadata["duplicate_identities"] = duplicateIdentities
+	return res, nil
 }
 
 // authzIdentities returns the identities to test, highest privilege first.
@@ -189,10 +230,81 @@ func (a *Agent) sessionAuthBHeaders() map[string]string {
 	return httpclient.SessionAuthBForContext(a.scanCtx.ID)
 }
 
+func isMutatingMethod(method string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "POST", "PUT", "PATCH", "DELETE":
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *Agent) recheckMutation(target string, extra, creds map[string]string) *httpclient.RawResponse {
+	resp, err := a.sendRaw(httpclient.RawRequest{
+		Method: "GET", URL: target, Headers: mergeHeaders(extra, creds),
+		FollowRedirects: false, TimeoutSec: 30,
+	})
+	if err != nil {
+		return nil
+	}
+	return resp
+}
+
+var credentialHeaderNames = map[string]bool{
+	"authorization": true, "proxy-authorization": true, "cookie": true,
+	"x-api-key": true, "x-auth-token": true, "x-access-token": true,
+}
+
+func conflictingCredentialHeader(extra map[string]string) string {
+	for name := range extra {
+		if credentialHeaderNames[strings.ToLower(strings.TrimSpace(name))] {
+			return name
+		}
+	}
+	return ""
+}
+
+func deduplicateAuthzIdentities(ids []authzIdentity) ([]authzIdentity, int) {
+	seen := map[string]bool{}
+	out := make([]authzIdentity, 0, len(ids))
+	duplicates := 0
+	for _, id := range ids {
+		key := identityFingerprint(id.headers)
+		if seen[key] {
+			duplicates++
+			continue
+		}
+		seen[key] = true
+		out = append(out, id)
+	}
+	return out, duplicates
+}
+
+func identityFingerprint(headers map[string]string) string {
+	if len(headers) == 0 {
+		return "<anonymous>"
+	}
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		keys = append(keys, strings.ToLower(strings.TrimSpace(k)))
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		for original, value := range headers {
+			if strings.EqualFold(original, k) {
+				fmt.Fprintf(&b, "%s=%s\n", k, value)
+				break
+			}
+		}
+	}
+	return b.String()
+}
+
 // analyzeAuthzMatrix compares each identity against the authorized baseline
 // (role A, or the first authenticated identity), renders a report, and records
 // broken-access-control signals as role-scoped ledger hypotheses.
-func (a *Agent) analyzeAuthzMatrix(u *url.URL, method, parameter, expect string, results []authzResult) tools.Result {
+func (a *Agent) analyzeAuthzMatrix(u *url.URL, method, parameter, expect string, mutationBaseline *httpclient.RawResponse, results []authzResult) tools.Result {
 	// Baseline = the first authenticated identity (role A preferred).
 	var baseline *httpclient.RawResponse
 	var baselineLabel string
@@ -231,14 +343,11 @@ func (a *Agent) analyzeAuthzMatrix(u *url.URL, method, parameter, expect string,
 			fmt.Fprintf(&b, "  • %s: status %d, %d bytes  [authorized baseline]\n", r.identity.label, r.resp.StatusCode, r.resp.BodyLen)
 			continue
 		}
-		verdict, broken, confidence := classifyAccess(baseline, r.resp)
+		verdict, broken, confidence := classifyAccess(baseline, r.resp, mutationBaseline, r.mutation)
 		fmt.Fprintf(&b, "  • %s: status %d, %d bytes  → %s\n", r.identity.label, r.resp.StatusCode, r.resp.BodyLen, verdict)
 
 		if broken && l != nil {
-			class := "idor"
-			if r.identity.role == "anonymous" {
-				class = "auth-bypass"
-			}
+			class := authzVulnClass(r.identity.role, method, parameter, u.EscapedPath())
 			h := l.Upsert(scanctx.Hypothesis{
 				Title:      fmt.Sprintf("%s can access %s", r.identity.label, u.EscapedPath()),
 				VulnClass:  class,
@@ -279,7 +388,7 @@ func (a *Agent) analyzeAuthzMatrix(u *url.URL, method, parameter, expect string,
 // classifyAccess compares a lower identity's response to the authorized
 // baseline and returns a human verdict, whether it looks like broken access
 // control, and a confidence in [0,1].
-func classifyAccess(baseline, other *httpclient.RawResponse) (verdict string, broken bool, confidence float64) {
+func classifyAccess(baseline, other, mutationBaseline, mutationAfter *httpclient.RawResponse) (verdict string, broken bool, confidence float64) {
 	switch {
 	case other.StatusCode == 401 || other.StatusCode == 403:
 		return "properly restricted (denied)", false, 0
@@ -288,38 +397,92 @@ func classifyAccess(baseline, other *httpclient.RawResponse) (verdict string, br
 	case other.StatusCode >= 200 && other.StatusCode < 300:
 		if baseline != nil && baseline.StatusCode >= 200 && baseline.StatusCode < 300 {
 			if bodiesEquivalent(baseline.Body, other.Body) {
+				if mutationBaseline != nil {
+					if mutationAfter == nil {
+						return "mutation response was inaccessible to re-check — state change is not proven", false, 0
+					}
+					if mutationBaseline.StatusCode < 200 || mutationBaseline.StatusCode >= 300 ||
+						mutationAfter.StatusCode < 200 || mutationAfter.StatusCode >= 300 {
+						return "mutation result could not be verified by a GET state check", false, 0
+					}
+					if bodiesEquivalent(mutationBaseline.Body, mutationAfter.Body) {
+						return "2xx mutation but GET state check did not change — state change is not proven", false, 0
+					}
+					return "SAME successful response and GET state changed — likely broken access control", true, 0.95
+				}
 				return "SAME successful response as the authorized identity — likely broken access control", true, 0.85
 			}
 			return "accessible (2xx) but different content — may be this identity's own data; verify before reporting", false, 0.4
 		}
-		return "accessible (2xx) while the authorized baseline was not successful — verify", true, 0.5
+		return "accessible (2xx) while the authorized baseline was not successful — verify", false, 0.5
 	default:
 		return fmt.Sprintf("status %d", other.StatusCode), false, 0
 	}
 }
 
-// bodiesEquivalent reports whether two response bodies represent the same
-// resource. Small bodies require an exact match; larger bodies tolerate a tiny
-// length delta so dynamic tokens/timestamps don't mask a real match.
+// bodiesEquivalent compares canonicalized resource bodies. Dynamic JSON fields
+// and common opaque tokens are removed before comparison; it deliberately does
+// not use a loose length ratio, which caused unrelated large responses to match.
 func bodiesEquivalent(a, b []byte) bool {
-	ta := bytes.TrimSpace(a)
-	tb := bytes.TrimSpace(b)
-	if bytes.Equal(ta, tb) {
-		return true
+	return string(canonicalAuthzBody(a)) == string(canonicalAuthzBody(b))
+}
+
+func canonicalAuthzBody(body []byte) []byte {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return []byte{}
 	}
-	la, lb := len(ta), len(tb)
-	if la < 64 || lb < 64 {
-		return false
+	var decoded any
+	if json.Unmarshal(trimmed, &decoded) == nil {
+		removeVolatileJSONFields(decoded)
+		if canonical, err := json.Marshal(decoded); err == nil {
+			return canonical
+		}
 	}
-	diff := la - lb
-	if diff < 0 {
-		diff = -diff
+	s := strings.ToLower(string(trimmed))
+	s = uuidDynamicRe.ReplaceAllString(s, "<uuid>")
+	s = isoTimeDynamicRe.ReplaceAllString(s, "<time>")
+	s = jwtDynamicRe.ReplaceAllString(s, "<jwt>")
+	s = requestTokenRe.ReplaceAllString(s, "<dynamic>")
+	s = strings.Join(strings.Fields(s), " ")
+	return []byte(s)
+}
+
+func removeVolatileJSONFields(v any) {
+	switch value := v.(type) {
+	case map[string]any:
+		for key, child := range value {
+			compact := strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(key))
+			if dynamicVolatileKey[compact] {
+				delete(value, key)
+				continue
+			}
+			removeVolatileJSONFields(child)
+		}
+	case []any:
+		for _, child := range value {
+			removeVolatileJSONFields(child)
+		}
 	}
-	maxLen := la
-	if lb > maxLen {
-		maxLen = lb
+}
+
+func authzVulnClass(role, method, parameter, path string) string {
+	if role == "anonymous" {
+		return "auth-bypass"
 	}
-	return float64(diff)/float64(maxLen) < 0.03
+	lowerPath := strings.ToLower(path)
+	if strings.Contains(lowerPath, "/admin") || strings.Contains(lowerPath, "/users") ||
+		strings.Contains(lowerPath, "/settings") || strings.Contains(lowerPath, "/roles") ||
+		strings.Contains(lowerPath, "/permissions") {
+		return "bfla"
+	}
+	if parameter != "" || regexp.MustCompile(`(?:/|=)(?:\d+|[0-9a-f-]{12,})(?:/|$|\?)`).MatchString(lowerPath) {
+		return "bola"
+	}
+	if isMutatingMethod(method) {
+		return "bfla"
+	}
+	return "idor"
 }
 
 // mergeHeaders combines common extra headers with an identity's credential
@@ -330,10 +493,17 @@ func mergeHeaders(extra, creds map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(extra)+len(creds))
 	for k, v := range extra {
-		out[k] = v
+		out[strings.TrimSpace(k)] = v
 	}
 	for k, v := range creds {
-		out[k] = v
+		canonical := strings.TrimSpace(k)
+		for existing := range out {
+			if strings.EqualFold(existing, canonical) {
+				delete(out, existing)
+				break
+			}
+		}
+		out[canonical] = v
 	}
 	return out
 }

@@ -336,13 +336,6 @@ func reportVulnForRegistryWithVerifier(reg *tools.Registry, verifier FindingVeri
 	return reportVulnWithContextIDAndVerifier(reg.GetScanContextID(), verifier, args)
 }
 
-// reportVuln is the backward-compatible version using scanctx.Default().
-//
-//lint:ignore U1000 kept as a package-level compatibility wrapper for callers in this package.
-func reportVuln(args map[string]string) (tools.Result, error) {
-	return reportVulnWithContextID(scanctx.Default().ID, args)
-}
-
 func reportVulnWithContextID(contextID string, args map[string]string) (tools.Result, error) {
 	return reportVulnWithContextIDAndVerifier(contextID, nil, args)
 }
@@ -2108,9 +2101,11 @@ func reportVulnClass(title, description, cwe string) string {
 		strings.Contains(lower, "authentication enforcement bypass") || strings.Contains(lower, "forced browsing") ||
 		strings.Contains(c, "287") || strings.Contains(c, "288") || strings.Contains(c, "425"):
 		return "auth-bypass"
+	case strings.Contains(lower, "bola") || strings.Contains(lower, "broken object level"):
+		return "bola"
+	case strings.Contains(lower, "bfla") || strings.Contains(lower, "broken function level"):
+		return "bfla"
 	case strings.Contains(lower, "idor") || strings.Contains(lower, "insecure direct object") ||
-		strings.Contains(lower, "bola") || strings.Contains(lower, "broken object level") ||
-		strings.Contains(lower, "bfla") || strings.Contains(lower, "broken function level") ||
 		strings.Contains(lower, "broken access control") ||
 		strings.Contains(c, "639") || strings.Contains(c, "862") || strings.Contains(c, "863") ||
 		strings.Contains(c, "566") || strings.Contains(c, "285") || strings.Contains(c, "284"):
@@ -2274,6 +2269,9 @@ func canonicalVerifierClass(class string) string {
 	case strings.Contains(c, "auth-bypass"), strings.Contains(c, "authentication-bypass"),
 		strings.Contains(c, "auth-enforcement-bypass"), strings.Contains(c, "forced-browsing"):
 		return "auth-bypass"
+	case c == "bola", c == "bfla", c == "idor",
+		strings.Contains(c, "broken-object"), strings.Contains(c, "broken-function"):
+		return "idor"
 	default:
 		return c
 	}

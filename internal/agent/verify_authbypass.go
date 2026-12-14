@@ -114,7 +114,14 @@ func (a *Agent) verifyAuthBypassTool(args map[string]string) (tools.Result, erro
 	if soft, softErr := a.sendRaw(httpclient.RawRequest{
 		Method: "GET", URL: softURL, FollowRedirects: false, TimeoutSec: 30,
 	}); softErr == nil && soft.StatusCode >= 200 && soft.StatusCode < 300 {
-		catchAllNorm = normalizeBodyForDiff(string(soft.Body))
+		firstSoft := normalizeBodyForDiff(string(soft.Body))
+		softURL2 := origin + canonicalPath + "-xalgorix-nonexistent-" + strconv.FormatInt(time.Now().UnixNano()+1, 36) + query
+		if soft2, softErr2 := a.sendRaw(httpclient.RawRequest{
+			Method: "GET", URL: softURL2, FollowRedirects: false, TimeoutSec: 30,
+		}); softErr2 == nil && soft2.StatusCode >= 200 && soft2.StatusCode < 300 &&
+			firstSoft == normalizeBodyForDiff(string(soft2.Body)) {
+			catchAllNorm = firstSoft
+		}
 	}
 
 	for _, variant := range authBypassVariants(canonicalPath) {
@@ -296,7 +303,7 @@ func authBypassVariants(path string) []string {
 // differences (dynamic nonces aside) do not read as divergence, while a
 // genuinely different page does.
 func normalizeBodyForDiff(s string) string {
-	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
+	return string(canonicalAuthzBody([]byte(s)))
 }
 
 // bodyLooksSensitive is a conservative signal that a served body exposes

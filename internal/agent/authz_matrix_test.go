@@ -85,8 +85,8 @@ func TestAuthzMatrixDetectsBrokenAccessControl(t *testing.T) {
 	if !contains(roles, "role-b") || !contains(roles, "anonymous") {
 		t.Fatalf("expected role-b and anonymous hypotheses, got roles %v", roles)
 	}
-	if !contains(classes, "idor") || !contains(classes, "auth-bypass") {
-		t.Fatalf("expected idor + auth-bypass classes, got %v", classes)
+	if !contains(classes, "bola") || !contains(classes, "auth-bypass") {
+		t.Fatalf("expected bola + auth-bypass classes, got %v", classes)
 	}
 }
 
@@ -139,7 +139,7 @@ func TestAuthzMatrixNeedsTwoIdentities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(res.Output, "at least two identities") {
+	if !strings.Contains(res.Output, "at least two distinct identities") {
 		t.Fatalf("expected a two-identities-required message, got:\n%s", res.Output)
 	}
 }
@@ -279,5 +279,87 @@ func TestAuthzMatrixTwoIngestedAccounts(t *testing.T) {
 	}
 	if !contains(roles, "role-b") {
 		t.Fatalf("expected a role-b hypothesis, got roles %v", roles)
+	}
+}
+
+func TestBodiesEquivalentDoesNotUseLengthHeuristic(t *testing.T) {
+	a := []byte(`{"message":"a secret record belongs to role A","padding":"x"}`)
+	b := []byte(`{"message":"an entirely different public record","padding":"y"}`)
+	if bodiesEquivalent(a, b) {
+		t.Fatal("different large JSON records must not compare equal")
+	}
+}
+
+func TestBodiesEquivalentCanonicalizesDynamicJSONFields(t *testing.T) {
+	a := []byte(`{"id":1042,"timestamp":"2026-01-01T10:00:00Z","request_id":"one","data":"owner record"}`)
+	b := []byte(`{"data":"owner record","request_id":"two","timestamp":"2026-01-02T11:30:00Z","id":1042}`)
+	if !bodiesEquivalent(a, b) {
+		t.Fatal("JSON bodies differing only in volatile fields must compare equal")
+	}
+}
+
+func TestDeduplicateAuthzIdentities(t *testing.T) {
+	ids := []authzIdentity{
+		{role: "role-a", headers: map[string]string{"Authorization": "Bearer SAME"}},
+		{role: "role-b", headers: map[string]string{"authorization": "Bearer SAME"}},
+		{role: "anonymous"},
+	}
+	got, duplicates := deduplicateAuthzIdentities(ids)
+	if duplicates != 1 || len(got) != 2 {
+		t.Fatalf("got %d identities and %d duplicates, want 2 identities and 1 duplicate", len(got), duplicates)
+	}
+}
+
+func TestMergeHeadersRejectsCredentialOverrideByCase(t *testing.T) {
+	got := mergeHeaders(
+		map[string]string{"authorization": "Bearer EXTERNAL"},
+		map[string]string{"Authorization": "Bearer ROLE-A"},
+	)
+	if got["Authorization"] != "Bearer ROLE-A" {
+		t.Fatalf("credential header merge allowed override: %+v", got)
+	}
+	if got["authorization"] != "" {
+		t.Fatalf("case-insensitive merge left a conflicting extra key: %+v", got)
+	}
+}
+
+func TestAuthzMutationRequiresObservedStateChange(t *testing.T) {
+	pre := rawWith(200, `{"status":"created","request_id":"one"}`)
+	afterNoChange := rawWith(200, `{"status":"created","request_id":"two"}`)
+	verdict, broken, confidence := classifyAccess(
+		rawWith(200, `{"status":"created","request_id":"baseline"}`),
+		rawWith(200, `{"status":"created","request_id":"role-b"}`),
+		pre,
+		afterNoChange,
+	)
+	if strings.Contains(verdict, "did not change") == false || broken || confidence != 0 {
+		t.Fatalf("dynamic mutation GET must not prove state change: verdict=%q broken=%v confidence=%v", verdict, broken, confidence)
+	}
+
+	changed := rawWith(200, `{"status":"deleted","record":1042}`)
+	verdict, broken, confidence = classifyAccess(
+		rawWith(200, `{"status":"created","record":1042}`),
+		rawWith(200, `{"status":"created","record":1042}`),
+		rawWith(200, `{"status":"created","record":1042}`),
+		changed,
+	)
+	if !broken || confidence != 0.95 || !strings.Contains(verdict, "GET state changed") {
+		t.Fatalf("observed mutation must prove access: verdict=%q broken=%v confidence=%v", verdict, broken, confidence)
+	}
+}
+
+func TestAuthzVulnClass(t *testing.T) {
+	for _, tc := range []struct {
+		role, method, parameter, path, want string
+	}{
+		{"anonymous", "GET", "", "/api/admin", "auth-bypass"},
+		{"role-b", "GET", "id", "/api/orders/1042", "bola"},
+		{"role-b", "POST", "", "/api/orders", "bfla"},
+		{"role-b", "POST", "", "/api/admin/users/1", "bfla"},
+		{"role-b", "GET", "", "/api/admin/users", "bfla"},
+	} {
+		if got := authzVulnClass(tc.role, tc.method, tc.parameter, tc.path); got != tc.want {
+			t.Errorf("authzVulnClass(%q,%q,%q,%q)=%q, want %q", tc.role, tc.method, tc.parameter, tc.path, got, tc.want)
+		}
 	}
 }
