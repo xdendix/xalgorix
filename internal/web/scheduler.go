@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/xalgord/xalgorix/v4/internal/safe"
+	"github.com/xalgord/xalgorix/v4/internal/scanctx"
 )
 
 type ScanSchedule struct {
@@ -39,6 +40,7 @@ type ScanSchedule struct {
 	Enabled        bool      `json:"enabled"`
 	Targets        []string  `json:"targets"`
 	Instruction    string    `json:"instruction,omitempty"`
+	Profile        string    `json:"profile,omitempty"`
 	ScanMode       string    `json:"scan_mode"`
 	SeverityFilter []string  `json:"severity_filter,omitempty"`
 	Phases         []int     `json:"phases,omitempty"`
@@ -75,6 +77,15 @@ func (sch *ScanSchedule) timing() scheduleTiming {
 		RunDay:   sch.RunDay,
 		Timezone: sch.Timezone,
 	}
+}
+
+// normalizeScheduleProfile canonicalizes ScanSchedule.Profile into a supported
+// engagement profile ("pentest" or "bounty").
+func normalizeScheduleProfile(sch *ScanSchedule) {
+	if sch == nil {
+		return
+	}
+	sch.Profile = string(scanctx.NormalizeProfile(sch.Profile))
 }
 
 // normalizeScheduleTiming validates and canonicalizes the day/time-of-day
@@ -241,6 +252,7 @@ func (s *Server) loadSchedulesFromDisk() {
 			log.Printf("[SCHEDULER] Error decoding schedule %s: %v", path, err)
 			continue
 		}
+		normalizeScheduleProfile(&sch)
 		normalizeScheduleActivity(&sch)
 		if err := normalizeScheduleTiming(&sch); err != nil {
 			// Keep the schedule: calculateNextRun tolerates the bad value, so
@@ -317,11 +329,13 @@ func (s *Server) checkAndRunSchedules() {
 				return
 			}
 			if now.After(sch.NextRun) || now.Equal(sch.NextRun) {
-				log.Printf("[SCHEDULER] Triggering scheduled scan: %s (Targets: %v)", sch.Name, sch.Targets)
+				profileLabel := string(scanctx.NormalizeProfile(sch.Profile))
+				log.Printf("[SCHEDULER] Triggering scheduled scan: %s (Profile: %s, Targets: %v)", sch.Name, profileLabel, sch.Targets)
 
 				req := ScanRequest{
 					Targets:        sch.Targets,
 					Instruction:    sch.Instruction,
+					Profile:        sch.Profile,
 					ScanMode:       sch.ScanMode,
 					SeverityFilter: sch.SeverityFilter,
 					Phases:         sch.Phases,

@@ -1,19 +1,25 @@
-import { useEffect, useState, type ReactNode } from "react"
-import { useI18n } from "@/i18n"
-import { Link } from "react-router-dom"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { useEffect, useState, type ReactNode } from "react";
+import { useI18n } from "@/i18n";
+import { Link } from "react-router-dom";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
-import { EmptyState, ErrorState } from "@/components/states"
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/states";
 import {
   useInstancesPage,
   useStopInstance,
@@ -22,13 +28,13 @@ import {
   useStartSavedInstance,
   useRestartInstance,
   useDeleteScan,
-} from "@/api/queries"
-import { ScanStatusPill } from "@/components/scan-status-pill"
-import { PhaseProgress } from "@/components/phase-progress"
-import { Pagination, DEFAULT_PAGE_SIZE } from "@/components/Pagination"
-import { useDebounced } from "@/lib/use-debounced"
-import { timeAgo, formatDuration, shortId } from "@/lib/utils"
-import type { InstancesResponse, ScanInstance } from "@/types/api"
+} from "@/api/queries";
+import { ScanStatusPill } from "@/components/scan-status-pill";
+import { PhaseProgress } from "@/components/phase-progress";
+import { Pagination, DEFAULT_PAGE_SIZE } from "@/components/Pagination";
+import { useDebounced } from "@/lib/use-debounced";
+import { timeAgo, formatDuration, shortId } from "@/lib/utils";
+import type { InstancesResponse, ScanInstance, ScanProfile } from "@/types/api";
 import {
   Cpu,
   MemoryStick,
@@ -43,21 +49,24 @@ import {
   ExternalLink,
   Search,
   Trash2,
-} from "lucide-react"
+  Bug,
+  Crosshair,
+} from "lucide-react";
 
 export default function InstancesPage() {
-  const { t } = useI18n()
-  const [q, setQ] = useState("")
-  const [status, setStatus] = useState<string>("all")
-  const [mode, setMode] = useState<string>("all")
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
-  const debouncedQ = useDebounced(q, 300)
+  const { t } = useI18n();
+  const [q, setQ] = useState("");
+  const [status, setStatus] = useState<string>("all");
+  const [mode, setMode] = useState<string>("all");
+  const [profile, setProfile] = useState<string>("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const debouncedQ = useDebounced(q, 300);
 
   // Reset to the first page whenever the filters change.
   useEffect(() => {
-    setPage(1)
-  }, [debouncedQ, status, mode, pageSize])
+    setPage(1);
+  }, [debouncedQ, status, mode, profile, pageSize]);
 
   const { data, isLoading, error, refetch } = useInstancesPage({
     page,
@@ -65,23 +74,29 @@ export default function InstancesPage() {
     q: debouncedQ,
     status,
     mode,
-  })
+    profile,
+  });
 
   // Server returns the current page (already filtered), the total match count,
   // and the full distinct-mode list for the dropdown.
-  const instances = data?.instances ?? []
-  const total = data?.total ?? 0
-  const modeOptions = data?.modes ?? []
+  const instances = data?.instances ?? [];
+  const total = data?.total ?? 0;
+  const modeOptions = data?.modes ?? [];
   const filtersActive =
-    debouncedQ.trim() !== "" || status !== "all" || mode !== "all"
+    debouncedQ.trim() !== "" ||
+    status !== "all" ||
+    mode !== "all" ||
+    profile !== "all";
   // Show the filter bar whenever there are matches OR a filter is active (so
   // the user can always relax a filter that returned nothing).
-  const showFilterBar = total > 0 || filtersActive
+  const showFilterBar = total > 0 || filtersActive;
 
   return (
     <div className="space-y-6">
       <header className="flex flex-col gap-1">
-        <h1 className="font-sans text-2xl font-semibold tracking-tight">{t("instances.title")}</h1>
+        <h1 className="font-sans text-2xl font-semibold tracking-tight">
+          {t("instances.title")}
+        </h1>
         <p className="text-sm text-muted-foreground">
           {t("instances.subtitle")}
         </p>
@@ -91,7 +106,11 @@ export default function InstancesPage() {
         <ErrorState
           title={t("instances.loadError")}
           description={error instanceof Error ? error.message : "Unknown error"}
-          action={<Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>}
+          action={
+            <Button size="sm" variant="outline" onClick={() => refetch()}>
+              Retry
+            </Button>
+          }
         />
       ) : isLoading ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -120,18 +139,40 @@ export default function InstancesPage() {
                       className="pl-9"
                     />
                   </div>
+                  <Select value={profile} onValueChange={setProfile}>
+                    <SelectTrigger className="w-full sm:w-40">
+                      <SelectValue placeholder="All profiles" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All profiles</SelectItem>
+                      <SelectItem value="pentest">Pentest</SelectItem>
+                      <SelectItem value="bounty">Bug Bounty</SelectItem>
+                    </SelectContent>
+                  </Select>
                   <Select value={status} onValueChange={setStatus}>
                     <SelectTrigger className="w-full sm:w-44">
                       <SelectValue placeholder={t("instances.allStatuses")} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">{t("instances.allStatuses")}</SelectItem>
-                      <SelectItem value="running">{t("status.running")}</SelectItem>
-                      <SelectItem value="paused">{t("status.paused")}</SelectItem>
+                      <SelectItem value="all">
+                        {t("instances.allStatuses")}
+                      </SelectItem>
+                      <SelectItem value="running">
+                        {t("status.running")}
+                      </SelectItem>
+                      <SelectItem value="paused">
+                        {t("status.paused")}
+                      </SelectItem>
                       <SelectItem value="saved">{t("status.saved")}</SelectItem>
-                      <SelectItem value="finished">{t("status.finished")}</SelectItem>
-                      <SelectItem value="stopped">{t("status.stopped")}</SelectItem>
-                      <SelectItem value="failed">{t("status.failed")}</SelectItem>
+                      <SelectItem value="finished">
+                        {t("status.finished")}
+                      </SelectItem>
+                      <SelectItem value="stopped">
+                        {t("status.stopped")}
+                      </SelectItem>
+                      <SelectItem value="failed">
+                        {t("status.failed")}
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                   <Select value={mode} onValueChange={setMode}>
@@ -139,7 +180,9 @@ export default function InstancesPage() {
                       <SelectValue placeholder={t("instances.allModes")} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">{t("instances.allModes")}</SelectItem>
+                      <SelectItem value="all">
+                        {t("instances.allModes")}
+                      </SelectItem>
                       {modeOptions.map((m) => (
                         <SelectItem key={m} value={m}>
                           {m}
@@ -179,31 +222,46 @@ export default function InstancesPage() {
         </>
       )}
     </div>
-  )
+  );
 }
 
-function ResourcesBar({ resources }: { resources: InstancesResponse["resources"] }) {
-  const cpu = Math.min(100, Math.round((resources.cpu_load_1m / Math.max(1, resources.cpu_cores)) * 100))
-  const ramTotal = resources.ram_total_mb || 1
-  const ramUsed = ramTotal - resources.ram_available_mb
-  const ramPct = Math.min(100, Math.max(0, Math.round((ramUsed / ramTotal) * 100)))
-  const diskFreeGb = (resources.disk_free_mb / 1024).toFixed(1)
-  const heavyActive = resources.active_heavy_tool_leases ?? 0
-  const heavySlots = resources.heavy_tool_slots ?? 0
-  const toolMem = resources.tool_mem_limit_mb ?? 0
-  const scanMem = resources.scan_memory_budget_mb ?? 0
-  const runningInstances = resources.running_instances ?? 0
-  const availableSlots = resources.available_instance_slots ?? Math.max(0, resources.effective_max_instances - runningInstances)
-  const toolLimitText = toolMem > 0 ? ` · tool cap ${toolMem}MB` : " · tool cap off"
-  const rss = resources.process_rss_mb ?? 0
-  const heap = resources.go_heap_alloc_mb ?? 0
-  const level = (resources.level || "").toLowerCase()
+function ResourcesBar({
+  resources,
+}: {
+  resources: InstancesResponse["resources"];
+}) {
+  const cpu = Math.min(
+    100,
+    Math.round(
+      (resources.cpu_load_1m / Math.max(1, resources.cpu_cores)) * 100,
+    ),
+  );
+  const ramTotal = resources.ram_total_mb || 1;
+  const ramUsed = ramTotal - resources.ram_available_mb;
+  const ramPct = Math.min(
+    100,
+    Math.max(0, Math.round((ramUsed / ramTotal) * 100)),
+  );
+  const diskFreeGb = (resources.disk_free_mb / 1024).toFixed(1);
+  const heavyActive = resources.active_heavy_tool_leases ?? 0;
+  const heavySlots = resources.heavy_tool_slots ?? 0;
+  const toolMem = resources.tool_mem_limit_mb ?? 0;
+  const scanMem = resources.scan_memory_budget_mb ?? 0;
+  const runningInstances = resources.running_instances ?? 0;
+  const availableSlots =
+    resources.available_instance_slots ??
+    Math.max(0, resources.effective_max_instances - runningInstances);
+  const toolLimitText =
+    toolMem > 0 ? ` · tool cap ${toolMem}MB` : " · tool cap off";
+  const rss = resources.process_rss_mb ?? 0;
+  const heap = resources.go_heap_alloc_mb ?? 0;
+  const level = (resources.level || "").toLowerCase();
   const levelColor =
     level === "critical"
       ? "bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300"
       : level === "caution" || level === "warning" || level === "warn"
         ? "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300"
-        : "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
+        : "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300";
 
   return (
     <Card>
@@ -219,12 +277,13 @@ function ResourcesBar({ resources }: { resources: InstancesResponse["resources"]
           label="HOST MEMORY"
           value={`${ramPct}%`}
           sub={(() => {
-            const used = `${Math.round(ramUsed)}MB used${rss > 0 ? ` · xalgorix ${rss}MB RSS` : ""}`
-            const capacity = `Capacity ${resources.effective_max_instances} · ${runningInstances} running · ${availableSlots} available`
-            const cap = scanMem > 0
-              ? `${capacity} · scan ${scanMem}MB${toolLimitText}`
-              : capacity
-            return `${used} · ${cap}`
+            const used = `${Math.round(ramUsed)}MB used${rss > 0 ? ` · xalgorix ${rss}MB RSS` : ""}`;
+            const capacity = `Capacity ${resources.effective_max_instances} · ${runningInstances} running · ${availableSlots} available`;
+            const cap =
+              scanMem > 0
+                ? `${capacity} · scan ${scanMem}MB${toolLimitText}`
+                : capacity;
+            return `${used} · ${cap}`;
           })()}
         />
         <ResourceStat
@@ -234,22 +293,32 @@ function ResourcesBar({ resources }: { resources: InstancesResponse["resources"]
           sub="Used for scan logs, tool output, reports"
         />
         <div className={`rounded-md border px-3 py-2 text-xs ${levelColor}`}>
-          <div className="uppercase tracking-wide opacity-70">Host resource level</div>
-          <div className="mt-0.5 font-medium capitalize">{resources.level || "ok"}</div>
+          <div className="uppercase tracking-wide opacity-70">
+            Host resource level
+          </div>
+          <div className="mt-0.5 font-medium capitalize">
+            {resources.level || "ok"}
+          </div>
           {shouldShowResourceReason(resources) && (
-            <div className="mt-0.5 opacity-70 line-clamp-2">{heap > 0 ? `Go heap ${heap}MB. ` : ""}{resources.reason}</div>
+            <div className="mt-0.5 opacity-70 line-clamp-2">
+              {heap > 0 ? `Go heap ${heap}MB. ` : ""}
+              {resources.reason}
+            </div>
           )}
         </div>
       </CardContent>
     </Card>
-  )
+  );
 }
 
-function shouldShowResourceReason(resources?: { level?: string; reason?: string }): boolean {
-  const reason = resources?.reason?.trim()
-  if (!reason) return false
-  const level = (resources?.level || "").trim().toLowerCase()
-  return level !== "ok" && !reason.toLowerCase().startsWith("ok")
+function shouldShowResourceReason(resources?: {
+  level?: string;
+  reason?: string;
+}): boolean {
+  const reason = resources?.reason?.trim();
+  if (!reason) return false;
+  const level = (resources?.level || "").trim().toLowerCase();
+  return level !== "ok" && !reason.toLowerCase().startsWith("ok");
 }
 
 function ResourceStat({
@@ -258,10 +327,10 @@ function ResourceStat({
   value,
   sub,
 }: {
-  icon: ReactNode
-  label: string
-  value: string
-  sub?: string
+  icon: ReactNode;
+  label: string;
+  value: string;
+  sub?: string;
 }) {
   return (
     <div className="rounded-md border border-border bg-muted/30 px-3 py-2">
@@ -270,31 +339,60 @@ function ResourceStat({
         {label}
       </div>
       <div className="mono mt-0.5 text-xl text-foreground">{value}</div>
-      {sub && <div className="text-[11px] text-muted-foreground mono">{sub}</div>}
+      {sub && (
+        <div className="text-[11px] text-muted-foreground mono">{sub}</div>
+      )}
     </div>
-  )
+  );
+}
+
+function ProfileBadge({ profile }: { profile?: ScanProfile }) {
+  const isBounty = profile === "bounty";
+  return (
+    <Badge
+      variant={isBounty ? "default" : "outline"}
+      className={
+        isBounty
+          ? "gap-1 bg-amber-500/15 text-amber-700 hover:bg-amber-500/20 border-amber-500/30 dark:text-amber-300 text-[10px]"
+          : "gap-1 text-muted-foreground text-[10px]"
+      }
+    >
+      {isBounty ? (
+        <Bug className="h-2.5 w-2.5" />
+      ) : (
+        <Crosshair className="h-2.5 w-2.5" />
+      )}
+      {isBounty ? "Bounty" : "Pentest"}
+    </Badge>
+  );
 }
 
 function InstanceCard({ instance }: { instance: ScanInstance }) {
-  const stop = useStopInstance()
-  const pause = usePauseInstance()
-  const resume = useResumeInstance()
-  const start = useStartSavedInstance()
-  const restart = useRestartInstance()
-  const del = useDeleteScan()
-  const status = (instance.status || "").toLowerCase()
-  const canPause = status === "running"
-  const canResume = status === "paused"
-  const canStop = status === "running" || status === "pending" || status === "paused"
-  const canStart = status === "saved" || status === "stopped" || status === "failed" || status === "finished"
-  const isActive = status === "running" || status === "pending" || status === "paused"
+  const stop = useStopInstance();
+  const pause = usePauseInstance();
+  const resume = useResumeInstance();
+  const start = useStartSavedInstance();
+  const restart = useRestartInstance();
+  const del = useDeleteScan();
+  const status = (instance.status || "").toLowerCase();
+  const canPause = status === "running";
+  const canResume = status === "paused";
+  const canStop =
+    status === "running" || status === "pending" || status === "paused";
+  const canStart =
+    status === "saved" ||
+    status === "stopped" ||
+    status === "failed" ||
+    status === "finished";
+  const isActive =
+    status === "running" || status === "pending" || status === "paused";
 
   function handleDelete() {
     const label = isActive
       ? "This instance is still active. Deleting it will stop the scan and permanently remove the instance and its saved data. Continue?"
-      : "Permanently delete this instance and its saved data?"
-    if (!window.confirm(label)) return
-    del.mutate(instance.id)
+      : "Permanently delete this instance and its saved data?";
+    if (!window.confirm(label)) return;
+    del.mutate(instance.id);
   }
 
   return (
@@ -310,7 +408,10 @@ function InstanceCard({ instance }: { instance: ScanInstance }) {
               {instance.scan_mode && <> · {instance.scan_mode}</>}
             </CardDescription>
           </div>
-          <ScanStatusPill status={instance.status} className="shrink-0" />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ProfileBadge profile={instance.profile} />
+            <ScanStatusPill status={instance.status} />
+          </div>
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -329,9 +430,7 @@ function InstanceCard({ instance }: { instance: ScanInstance }) {
             icon={<Coins className="h-3 w-3" />}
             label="TOKENS"
             value={
-              instance.total_tokens
-                ? compactNumber(instance.total_tokens)
-                : "0"
+              instance.total_tokens ? compactNumber(instance.total_tokens) : "0"
             }
           />
         </div>
@@ -416,10 +515,18 @@ function InstanceCard({ instance }: { instance: ScanInstance }) {
         </div>
       </CardContent>
     </Card>
-  )
+  );
 }
 
-function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+function Stat({
+  icon,
+  label,
+  value,
+}: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+}) {
   return (
     <div className="rounded-md border border-border bg-muted/30 p-2">
       <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -428,11 +535,11 @@ function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: s
       </div>
       <div className="mono text-base text-foreground">{value}</div>
     </div>
-  )
+  );
 }
 
 function compactNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
-  return String(n)
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
 }

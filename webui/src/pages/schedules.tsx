@@ -36,9 +36,11 @@ import {
   useProviders,
 } from "@/api/queries";
 import { cn, menuContentClass, menuItemClass } from "@/lib/utils";
-import type { ScanSchedule } from "@/types/api";
+import type { ScanProfile, ScanSchedule } from "@/types/api";
 import {
+  Bug,
   Clock,
+  Crosshair,
   MoreHorizontal,
   Plus,
   Search,
@@ -140,6 +142,7 @@ export default function SchedulesPage() {
   const [runDay, setRunDay] = useState(1);
   const [timezone, setTimezone] = useState(detectTimeZone);
   const [targetsText, setTargetsText] = useState("");
+  const [profile, setProfile] = useState<ScanProfile>("pentest");
   const [scanMode, setScanMode] = useState("single");
   const [reconMode, setReconMode] = useState<ActivityMode>("active");
   const [scanIntensity, setScanIntensity] = useState<ActivityMode>("active");
@@ -175,10 +178,7 @@ export default function SchedulesPage() {
   // each profile's catalog entry to render `displayName · profileId`.
   // When neither query has loaded yet the picker collapses to the
   // single "Server default" option.
-  const timeZoneOptions = useMemo(
-    () => listTimeZones(detectTimeZone()),
-    [],
-  );
+  const timeZoneOptions = useMemo(() => listTimeZones(detectTimeZone()), []);
 
   const profilesQuery = useAuthProfiles();
   const catalogQuery = useProviders();
@@ -205,6 +205,7 @@ export default function SchedulesPage() {
     setRunDay(1);
     setTimezone(detectTimeZone());
     setTargetsText("");
+    setProfile("pentest");
     setScanMode("single");
     setReconMode("active");
     setScanIntensity("active");
@@ -229,6 +230,7 @@ export default function SchedulesPage() {
     setRunDay(clampRunDay(sch.run_day ?? 1, sch.interval));
     setTimezone(sch.timezone || detectTimeZone());
     setTargetsText(sch.targets.join("\n"));
+    setProfile(sch.profile === "bounty" ? "bounty" : "pentest");
     setScanMode(sch.scan_mode || "single");
     const nextScanIntensity = sch.scan_intensity || "active";
     setScanIntensity(nextScanIntensity);
@@ -331,6 +333,7 @@ export default function SchedulesPage() {
       // schedule stays on the legacy relative behavior.
       timezone: runAt ? timezone : undefined,
       targets,
+      profile,
       scan_mode: scanMode,
       recon_mode: reconMode,
       scan_intensity: scanIntensity,
@@ -429,6 +432,7 @@ export default function SchedulesPage() {
                 <thead className="border-b border-border bg-muted/30 text-xs uppercase tracking-wider text-muted-foreground">
                   <tr>
                     <th className="px-4 py-3 text-left font-medium">Name</th>
+                    <th className="px-4 py-3 text-left font-medium">Profile</th>
                     <th className="px-4 py-3 text-left font-medium">
                       Interval
                     </th>
@@ -453,6 +457,9 @@ export default function SchedulesPage() {
                     >
                       <td className="px-4 py-3 align-middle font-medium text-foreground">
                         {s.name}
+                      </td>
+                      <td className="px-4 py-3 align-middle">
+                        <ProfileBadge profile={s.profile} />
                       </td>
                       <td className="px-4 py-3 align-middle">
                         <Badge variant="outline" className="capitalize">
@@ -528,7 +535,9 @@ export default function SchedulesPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="sched-interval">{t("schedules.label.interval")}</Label>
+                <Label htmlFor="sched-interval">
+                  {t("schedules.label.interval")}
+                </Label>
                 <Select
                   value={interval}
                   onValueChange={(v) => {
@@ -587,7 +596,9 @@ export default function SchedulesPage() {
                   </div>
                 )}
                 <div className="space-y-2">
-                  <Label htmlFor="sched-run-at">{t("schedules.label.runAt")}</Label>
+                  <Label htmlFor="sched-run-at">
+                    {t("schedules.label.runAt")}
+                  </Label>
                   <Input
                     id="sched-run-at"
                     type="time"
@@ -596,7 +607,9 @@ export default function SchedulesPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="sched-timezone">{t("schedules.label.timezone")}</Label>
+                  <Label htmlFor="sched-timezone">
+                    {t("schedules.label.timezone")}
+                  </Label>
                   <Select
                     value={timezone}
                     onValueChange={setTimezone}
@@ -631,7 +644,9 @@ export default function SchedulesPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="sched-targets">{t("schedules.label.targets")}</Label>
+              <Label htmlFor="sched-targets">
+                {t("schedules.label.targets")}
+              </Label>
               <Textarea
                 id="sched-targets"
                 required
@@ -649,6 +664,21 @@ export default function SchedulesPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
+                <Label>Profile</Label>
+                <Select
+                  value={profile}
+                  onValueChange={(v) => setProfile(v as ScanProfile)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="pentest">Pentest</SelectItem>
+                    <SelectItem value="bounty">Bug Bounty</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
                 <Label>{t("schedules.label.scanMode")}</Label>
                 <Select value={scanMode} onValueChange={setScanMode}>
                   <SelectTrigger>
@@ -660,31 +690,6 @@ export default function SchedulesPage() {
                     <SelectItem value="dast">DAST</SelectItem>
                   </SelectContent>
                 </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>{t("schedules.label.providerProfile")}</Label>
-                <Select
-                  value={providerProfile || "default"}
-                  onValueChange={(v) =>
-                    setProviderProfile(v === "default" ? "" : v)
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="default">Server default</SelectItem>
-                    {profileOptions.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-[11px] text-muted-foreground">
-                  Pick a stored credential profile to run this schedule
-                  under. Manage profiles under Settings → Providers.
-                </p>
               </div>
             </div>
 
@@ -739,18 +744,48 @@ export default function SchedulesPage() {
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="sched-model">{t("schedules.label.modelOverride")}</Label>
-              <Input
-                id="sched-model"
-                placeholder={llmQuery.data?.model || "model-name"}
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-              />
-              <p className="text-[11px] text-muted-foreground">
-                Override the model for this schedule. Leave blank to use the
-                server default{llmQuery.data?.model ? ` (${llmQuery.data.model})` : ""}.
-              </p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label>{t("schedules.label.providerProfile")}</Label>
+                <Select
+                  value={providerProfile || "default"}
+                  onValueChange={(v) =>
+                    setProviderProfile(v === "default" ? "" : v)
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="default">Server default</SelectItem>
+                    {profileOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  Pick a stored credential profile to run this schedule under.
+                  Manage profiles under Settings → Providers.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="sched-model">
+                  {t("schedules.label.modelOverride")}
+                </Label>
+                <Input
+                  id="sched-model"
+                  placeholder={llmQuery.data?.model || "model-name"}
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Override the model for this schedule. Leave blank to use the
+                  server default
+                  {llmQuery.data?.model ? ` (${llmQuery.data.model})` : ""}.
+                </p>
+              </div>
             </div>
 
             <Separator />
@@ -787,7 +822,9 @@ export default function SchedulesPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="sched-company">{t("schedules.label.companyName")}</Label>
+                <Label htmlFor="sched-company">
+                  {t("schedules.label.companyName")}
+                </Label>
                 <Input
                   id="sched-company"
                   placeholder="Shown on the PDF cover page"
@@ -907,6 +944,27 @@ export default function SchedulesPage() {
   );
 }
 
+function ProfileBadge({ profile }: { profile?: ScanProfile }) {
+  const isBounty = profile === "bounty";
+  return (
+    <Badge
+      variant={isBounty ? "default" : "outline"}
+      className={
+        isBounty
+          ? "gap-1 border-amber-500/30 bg-amber-500/15 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 text-[10px]"
+          : "gap-1 text-muted-foreground text-[10px]"
+      }
+    >
+      {isBounty ? (
+        <Bug className="h-2.5 w-2.5" />
+      ) : (
+        <Crosshair className="h-2.5 w-2.5" />
+      )}
+      {isBounty ? "Bounty" : "Pentest"}
+    </Badge>
+  );
+}
+
 // Inline toggle switch component
 function Switch({
   checked,
@@ -976,7 +1034,10 @@ function ScheduleActionMenu({
           </DropdownMenu.Item>
           <DropdownMenu.Separator className="-mx-1 my-1 h-px bg-border" />
           <DropdownMenu.Item
-            className={cn(menuItemClass, "text-red-600 focus:text-red-700 dark:text-red-400 dark:focus:text-red-300")}
+            className={cn(
+              menuItemClass,
+              "text-red-600 focus:text-red-700 dark:text-red-400 dark:focus:text-red-300",
+            )}
             onSelect={onDelete}
           >
             <Trash2 className="h-3.5 w-3.5" />

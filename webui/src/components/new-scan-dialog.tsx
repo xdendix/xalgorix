@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useStartScan } from "@/api/queries";
+import type { ScanProfile } from "@/types/api";
 
 type ActivityMode = "active" | "passive";
 
@@ -31,6 +32,7 @@ export default function NewScanDialog({
 }) {
   const navigate = useNavigate();
   const [targets, setTargets] = useState("");
+  const [profile, setProfile] = useState<ScanProfile>("pentest");
   const [scanMode, setScanMode] = useState("single");
   const [reconMode, setReconMode] = useState<ActivityMode>("active");
   const [scanIntensity, setScanIntensity] = useState<ActivityMode>("active");
@@ -53,6 +55,7 @@ export default function NewScanDialog({
     try {
       const res = await mutation.mutateAsync({
         targets: list,
+        profile,
         scan_mode: scanMode,
         recon_mode: reconMode,
         scan_intensity: scanIntensity,
@@ -63,6 +66,7 @@ export default function NewScanDialog({
       setTargets("");
       setInstruction("");
       setName("");
+      setProfile("pentest");
       setReconMode("active");
       setScanIntensity("active");
       if (res?.instance_id) navigate(`/instances`);
@@ -99,6 +103,21 @@ export default function NewScanDialog({
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
+              <Label>Profile</Label>
+              <Select
+                value={profile}
+                onValueChange={(v) => setProfile(v as ScanProfile)}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="pentest">Pentest</SelectItem>
+                  <SelectItem value="bounty">Bug Bounty</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
               <Label>Mode</Label>
               <Select value={scanMode} onValueChange={setScanMode}>
                 <SelectTrigger>
@@ -111,15 +130,15 @@ export default function NewScanDialog({
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="name">Name (optional)</Label>
-              <Input
-                id="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="prod-edge sweep"
-              />
-            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="name">Name (optional)</Label>
+            <Input
+              id="name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="prod-edge sweep"
+            />
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">

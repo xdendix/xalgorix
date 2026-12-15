@@ -418,6 +418,9 @@ func (t *TokenTracker) LoadPersisted() int {
 		t.records = append(t.records, p.toAttribution())
 		t.seq = p.Q
 	}
+	if scanner.Err() != nil {
+		return len(t.records)
+	}
 	return len(t.records)
 }
 

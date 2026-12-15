@@ -208,8 +208,17 @@ function listQuery(params: ListParams): string {
   if (params.q && params.q.trim()) sp.set("q", params.q.trim());
   if (params.status && params.status !== "all") sp.set("status", params.status);
   if (params.mode && params.mode !== "all") sp.set("mode", params.mode);
+  if (params.profile && params.profile !== "all") {
+    sp.set("profile", params.profile);
+  }
   const qs = sp.toString();
   return qs ? `?${qs}` : "";
+}
+
+function profileQuery(profile?: string): string {
+  return profile && profile !== "all"
+    ? `?profile=${encodeURIComponent(profile)}`
+    : "";
 }
 
 export const api = {
@@ -224,7 +233,8 @@ export const api = {
 
   status: () => http<StatusResponse>("/api/status"),
   version: () => http<VersionInfo>("/api/version"),
-  listScans: () => http<ScanListItem[] | null>("/api/scans"),
+  listScans: (profile?: string) =>
+    http<ScanListItem[] | null>(`/api/scans${profileQuery(profile)}`),
   // Server-side paginated + filtered scan list. Returns the envelope shape
   // { items, total, page, size }.
   listScansPage: (params: ListParams) =>
@@ -241,7 +251,8 @@ export const api = {
     http<TokenUsageResponse>(`/api/scans/${id}/token-usage`),
   // Flattened + deduped findings across all scans, computed server-side in a
   // single walk. Replaces the previous per-scan getScan() fan-out.
-  listFindings: () => http<FlatFinding[] | null>("/api/findings"),
+  listFindings: (profile?: string) =>
+    http<FlatFinding[] | null>(`/api/findings${profileQuery(profile)}`),
   deleteScan: (id: string) =>
     http<{ status: string }>(`/api/scans/${id}`, { method: "DELETE" }),
   deleteVuln: (scanId: string, vulnId: string) =>
@@ -250,7 +261,8 @@ export const api = {
       { method: "DELETE" },
     ),
 
-  instances: () => http<InstancesResponse>("/api/instances"),
+  instances: (profile?: string) =>
+    http<InstancesResponse>(`/api/instances${profileQuery(profile)}`),
   // Server-side paginated + filtered instances list. Resources and the
   // distinct `modes` list are returned alongside the paged `instances`.
   instancesPage: (params: ListParams) =>
@@ -357,7 +369,9 @@ export const api = {
   // consumption), so it goes through fetch directly with the same
   // same-origin credentials and 401 handling as http().
   exportSettings: async (): Promise<Blob> => {
-    const res = await fetch("/api/settings/export", { credentials: "same-origin" });
+    const res = await fetch("/api/settings/export", {
+      credentials: "same-origin",
+    });
     if (!res.ok) {
       if (res.status === 401) dispatchAuthExpired();
       throw new HttpError({
@@ -380,10 +394,9 @@ export const api = {
   legacyImportStatus: () =>
     http<{ count: number; dismissed: boolean }>("/api/legacy-import/status"),
   dismissLegacyImport: () =>
-    http<{ count: number; dismissed: boolean }>(
-      "/api/legacy-import/status",
-      { method: "POST" },
-    ),
+    http<{ count: number; dismissed: boolean }>("/api/legacy-import/status", {
+      method: "POST",
+    }),
 
   chat: (message: string, instanceId?: string) =>
     http<{ response: string }>("/api/chat", {
@@ -405,9 +418,12 @@ export const api = {
   deleteSchedule: (id: string) =>
     http<{ status: string }>(`/api/schedules/${id}`, { method: "DELETE" }),
   triggerSchedule: (id: string) =>
-    http<{ status: string; instance_id: string }>(`/api/schedules/${id}/trigger`, {
-      method: "POST",
-    }),
+    http<{ status: string; instance_id: string }>(
+      `/api/schedules/${id}/trigger`,
+      {
+        method: "POST",
+      },
+    ),
 
   // ---------------------------------------------------------------
   // Provider catalog (read-only) + auth profiles (v4.4.22).
@@ -485,7 +501,11 @@ export const api = {
       method: "POST",
       json: req,
     }),
-  oauthStart: (req: { provider: string; profileId?: string; preferPaste?: boolean }) =>
+  oauthStart: (req: {
+    provider: string;
+    profileId?: string;
+    preferPaste?: boolean;
+  }) =>
     http<OAuthStartResponse>("/api/auth/profiles/oauth/start", {
       method: "POST",
       json: req,
@@ -502,10 +522,9 @@ export const api = {
       json: req,
     }),
   refreshAuthProfile: (key: string) =>
-    http<AuthProfile>(
-      `/api/auth/profiles/${encodeURIComponent(key)}/refresh`,
-      { method: "POST" },
-    ),
+    http<AuthProfile>(`/api/auth/profiles/${encodeURIComponent(key)}/refresh`, {
+      method: "POST",
+    }),
   // Returns Promise<void>: the backend produces 204 No Content
   // on success and the wire response carries no body. Typing the
   // mutation as void (rather than the http<T>() generic default)

@@ -107,7 +107,7 @@ func (s *Server) handleUploadSource(w http.ResponseWriter, r *http.Request) {
 // unzipInto extracts the zip at archivePath into destRoot with zip-slip,
 // file-count, and total-size protection. Symlinks are skipped. Returns the
 // number of regular files written.
-func unzipInto(archivePath string, archiveSize int64, destRoot string) (int, error) {
+func unzipInto(archivePath string, _ int64, destRoot string) (int, error) {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return 0, fmt.Errorf("not a valid zip: %w", err)

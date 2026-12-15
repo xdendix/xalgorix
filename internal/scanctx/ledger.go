@@ -622,7 +622,8 @@ func (ls *LedgerStore) FormatForContext() string {
 		}
 		b.WriteString(fmt.Sprintf("• %s [%s] %s conf=%.2f %s", h.ID, h.Status, h.VulnClass, h.Confidence, strings.TrimSpace(loc)))
 		if h.NextAction != "" {
-			b.WriteString(" → " + h.NextAction)
+			b.WriteString(" → ")
+			b.WriteString(h.NextAction)
 		}
 		b.WriteString("\n")
 		shown++

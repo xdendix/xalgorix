@@ -59,10 +59,11 @@ export function useVersion() {
   });
 }
 
-export function useScansList() {
+export function useScansList(profile?: string) {
+  const normalized = profile && profile !== "all" ? profile : undefined;
   return useQuery({
-    queryKey: qk.scans,
-    queryFn: api.listScans,
+    queryKey: normalized ? [...qk.scans, "profile", normalized] : qk.scans,
+    queryFn: () => api.listScans(normalized),
     refetchInterval: 15000,
   });
 }
@@ -71,10 +72,11 @@ export function useScansList() {
 // in a single server-side walk. Replaces the per-scan getScan() fan-out the
 // findings page used to do (an N+1 that shipped every scan's full event log
 // to the browser just to render the findings table).
-export function useFindingsList() {
+export function useFindingsList(profile?: string) {
+  const normalized = profile && profile !== "all" ? profile : undefined;
   return useQuery({
-    queryKey: qk.findingsList,
-    queryFn: api.listFindings,
+    queryKey: normalized ? [...qk.findingsList, normalized] : qk.findingsList,
+    queryFn: () => api.listFindings(normalized),
     refetchInterval: 15000,
   });
 }
@@ -93,7 +95,9 @@ export function useScansPage(params: ListParams) {
 
 export function useTokenUsage(id?: string, running?: boolean) {
   return useQuery({
-    queryKey: id ? ["scan", id, "token-usage"] : ["scan", "none", "token-usage"],
+    queryKey: id
+      ? ["scan", id, "token-usage"]
+      : ["scan", "none", "token-usage"],
     queryFn: () => api.scanTokenUsage(id!),
     enabled: !!id,
     // Keep the prompt-tokens chart live while the scan is running.
@@ -118,10 +122,13 @@ export function useScan(id?: string) {
   });
 }
 
-export function useInstances() {
+export function useInstances(profile?: string) {
+  const normalized = profile && profile !== "all" ? profile : undefined;
   return useQuery({
-    queryKey: qk.instances,
-    queryFn: api.instances,
+    queryKey: normalized
+      ? [...qk.instances, "profile", normalized]
+      : qk.instances,
+    queryFn: () => api.instances(normalized),
     refetchInterval: 8000,
   });
 }
@@ -374,8 +381,13 @@ export function useCreateSchedule() {
 export function useUpdateSchedule() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, schedule }: { id: string; schedule: Partial<ScanSchedule> }) =>
-      api.updateSchedule(id, schedule),
+    mutationFn: ({
+      id,
+      schedule,
+    }: {
+      id: string;
+      schedule: Partial<ScanSchedule>;
+    }) => api.updateSchedule(id, schedule),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qk.schedules });
     },
@@ -453,8 +465,13 @@ export function useProviders() {
 
 export function useDiscoverProviderModels() {
   return useMutation({
-    mutationFn: ({ provider, profile }: { provider: string; profile?: string }) =>
-      api.discoverProviderModels(provider, profile),
+    mutationFn: ({
+      provider,
+      profile,
+    }: {
+      provider: string;
+      profile?: string;
+    }) => api.discoverProviderModels(provider, profile),
   });
 }
 

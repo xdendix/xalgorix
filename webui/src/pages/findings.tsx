@@ -8,6 +8,8 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
+  Bug,
+  Crosshair,
   ExternalLink,
   Filter,
   MoreHorizontal,
@@ -37,8 +39,13 @@ import {
   PAGE_SIZE_OPTIONS,
   Pagination,
 } from "@/components/Pagination";
-import { useDeleteVuln, useScansList, useFindingsList, qk } from "@/api/queries";
-import type { FindingsSummaryResponse } from "@/types/api";
+import {
+  useDeleteVuln,
+  useScansList,
+  useFindingsList,
+  qk,
+} from "@/api/queries";
+import type { FindingsSummaryResponse, ScanProfile } from "@/types/api";
 import { dedupFindings, type FlatFinding } from "@/lib/findings";
 import {
   cn,
@@ -56,6 +63,15 @@ interface SeverityCounts {
   info: number;
 }
 
+function resolveFindingProfile(
+  f: FlatFinding,
+  scanProfileMap: Map<string, ScanProfile>,
+): ScanProfile {
+  const fromFinding = (f as { profile?: ScanProfile }).profile;
+  const resolved = fromFinding ?? scanProfileMap.get(f.scan_id);
+  return resolved === "bounty" ? "bounty" : "pentest";
+}
+
 export default function FindingsPage() {
   const { t } = useI18n();
   const qc = useQueryClient();
@@ -65,6 +81,14 @@ export default function FindingsPage() {
   // refresh-target count. The findings themselves no longer fan out one
   // getScan() request per scan; they come from a single server-side walk.
   const ids = useMemo(() => (scans ?? []).map((s) => s.id), [scans]);
+
+  const scanProfileMap = useMemo(() => {
+    const map = new Map<string, ScanProfile>();
+    for (const s of scans ?? []) {
+      if (s.profile) map.set(s.id, s.profile);
+    }
+    return map;
+  }, [scans]);
 
   const findingsQuery = useFindingsList();
   const isLoading = findingsQuery.isLoading;
@@ -97,13 +121,22 @@ export default function FindingsPage() {
 
   const [query, setQuery] = useState("");
   const [severity, setSeverity] = useState<string>("all");
+  const [profile, setProfile] = useState<string>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   const filtered = useMemo(() => {
     return findings.filter((f) => {
-      if (severity !== "all" && normalizeSeverity(f.severity) !== severity) return false;
+      if (severity !== "all" && normalizeSeverity(f.severity) !== severity) {
+        return false;
+      }
+      if (
+        profile !== "all" &&
+        resolveFindingProfile(f, scanProfileMap) !== profile
+      ) {
+        return false;
+      }
       if (!query) return true;
       const q = query.toLowerCase();
       return (
@@ -116,18 +149,21 @@ export default function FindingsPage() {
         (f.owasp || "").toLowerCase().includes(q)
       );
     });
-  }, [findings, query, severity]);
+  }, [findings, query, severity, profile, scanProfileMap]);
 
   // Reset to first page when filters or page size changes so we never
   // strand the user past the new last page. (Page-size changes from
   // the URL hydrator path also pass through here.)
   useEffect(() => {
     setPage(1);
-  }, [query, severity, pageSize]);
+  }, [query, severity, profile, pageSize]);
 
   // Clamp current page when the underlying list shrinks (e.g. after a
   // delete). Without this, the slice below would silently render empty.
-  const totalPages = Math.max(1, Math.ceil(filtered.length / Math.max(1, pageSize)));
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filtered.length / Math.max(1, pageSize)),
+  );
   const safePage = Math.min(Math.max(1, page), totalPages);
   useEffect(() => {
     if (safePage !== page) setPage(safePage);
@@ -138,9 +174,15 @@ export default function FindingsPage() {
     return filtered.slice(start, start + pageSize);
   }, [filtered, safePage, pageSize]);
 
-  const visibleKeys = useMemo(() => paged.map((f) => `${f.scan_id}:${f.id}`), [paged]);
-  const selectedVisibleCount = visibleKeys.filter((k) => selectedIds.has(k)).length;
-  const allVisibleSelected = visibleKeys.length > 0 && selectedVisibleCount === visibleKeys.length;
+  const visibleKeys = useMemo(
+    () => paged.map((f) => `${f.scan_id}:${f.id}`),
+    [paged],
+  );
+  const selectedVisibleCount = visibleKeys.filter((k) =>
+    selectedIds.has(k),
+  ).length;
+  const allVisibleSelected =
+    visibleKeys.length > 0 && selectedVisibleCount === visibleKeys.length;
 
   useEffect(() => {
     const allKeys = new Set(findings.map((f) => `${f.scan_id}:${f.id}`));
@@ -180,7 +222,9 @@ export default function FindingsPage() {
         : `Permanently delete ${unique.length} selected findings?`;
     if (!window.confirm(label)) return;
     for (const key of unique) {
-      const [scanId, vulnId] = key.split(":");
+      const sep = key.indexOf(":");
+      const scanId = sep >= 0 ? key.slice(0, sep) : "";
+      const vulnId = sep >= 0 ? key.slice(sep + 1) : "";
       if (scanId && vulnId) {
         await del.mutateAsync({ scanId, vulnId });
       }
@@ -204,7 +248,13 @@ export default function FindingsPage() {
   // request resolves, so the totals row is never blank.
   const counts = useMemo<SeverityCounts>(() => {
     if (summary.data?.totals) return summary.data.totals;
-    const out: SeverityCounts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+    const out: SeverityCounts = {
+      critical: 0,
+      high: 0,
+      medium: 0,
+      low: 0,
+      info: 0,
+    };
     findings.forEach((f) => {
       const sev = normalizeSeverity(f.severity);
       if (sev in out) out[sev as keyof SeverityCounts] += 1;
@@ -219,40 +269,44 @@ export default function FindingsPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("findings.title")}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {t("findings.title")}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Vulnerabilities across {ids.length} scan{ids.length === 1 ? "" : "s"}, ranked by
-            severity.
+            Vulnerabilities across {ids.length} scan
+            {ids.length === 1 ? "" : "s"}, ranked by severity.
           </p>
         </div>
         <div className="flex flex-col items-stretch gap-2 sm:items-end">
           <div className="grid grid-cols-5 gap-1.5 sm:flex sm:gap-2">
-            {(["critical", "high", "medium", "low", "info"] as const).map((s) => {
-              const dot =
-                s === "critical"
-                  ? "bg-red-500"
-                  : s === "high"
-                    ? "bg-orange-500"
-                    : s === "medium"
-                      ? "bg-amber-400"
-                      : s === "low"
-                        ? "bg-blue-400"
-                        : "bg-neutral-500";
-              return (
-                <div
-                  key={s}
-                  className="rounded-md border border-border bg-card px-3 py-2 text-center min-w-[64px]"
-                >
-                  <p className="mono text-lg font-semibold leading-none tabular-nums">
-                    {counts[s] ?? 0}
-                  </p>
-                  <p className="mt-1 flex items-center justify-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-                    <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
-                    {s}
-                  </p>
-                </div>
-              );
-            })}
+            {(["critical", "high", "medium", "low", "info"] as const).map(
+              (s) => {
+                const dot =
+                  s === "critical"
+                    ? "bg-red-500"
+                    : s === "high"
+                      ? "bg-orange-500"
+                      : s === "medium"
+                        ? "bg-amber-400"
+                        : s === "low"
+                          ? "bg-blue-400"
+                          : "bg-neutral-500";
+                return (
+                  <div
+                    key={s}
+                    className="rounded-md border border-border bg-card px-3 py-2 text-center min-w-[64px]"
+                  >
+                    <p className="mono text-lg font-semibold leading-none tabular-nums">
+                      {counts[s] ?? 0}
+                    </p>
+                    <p className="mt-1 flex items-center justify-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                      <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+                      {s}
+                    </p>
+                  </div>
+                );
+              },
+            )}
           </div>
           <div className="flex items-center justify-end gap-2 text-[11px] text-muted-foreground">
             <span className="mono">updated {updatedLabel}</span>
@@ -284,6 +338,16 @@ export default function FindingsPage() {
               className="pl-8"
             />
           </div>
+          <Select value={profile} onValueChange={setProfile}>
+            <SelectTrigger className="w-full sm:w-40">
+              <SelectValue placeholder="All profiles" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All profiles</SelectItem>
+              <SelectItem value="pentest">Pentest</SelectItem>
+              <SelectItem value="bounty">Bug Bounty</SelectItem>
+            </SelectContent>
+          </Select>
           <Select value={severity} onValueChange={setSeverity}>
             <SelectTrigger className="w-full sm:w-44">
               <Filter className="h-3.5 w-3.5" />
@@ -339,6 +403,7 @@ export default function FindingsPage() {
             <ul className="divide-y divide-border">
               {paged.map((f) => {
                 const key = `${f.scan_id}:${f.id}`;
+                const itemProfile = resolveFindingProfile(f, scanProfileMap);
                 return (
                   <li
                     key={key}
@@ -351,10 +416,15 @@ export default function FindingsPage() {
                       type="checkbox"
                       checked={selectedIds.has(key)}
                       aria-label={`Select finding ${f.title}`}
-                      onChange={(e) => setSelected(key, e.currentTarget.checked)}
+                      onChange={(e) =>
+                        setSelected(key, e.currentTarget.checked)
+                      }
                       className="mt-1 h-4 w-4 shrink-0 rounded border-border bg-input accent-primary focus:outline-none focus:ring-1 focus:ring-ring"
                     />
-                    <Link to={`/scans/${f.scan_id}`} className="block flex-1 min-w-0">
+                    <Link
+                      to={`/scans/${f.scan_id}`}
+                      className="block flex-1 min-w-0"
+                    >
                       <div className="flex flex-wrap items-start gap-2">
                         <SeverityBadge severity={f.severity} />
                         <FindingClassBadge vulnClass={f.vuln_class} />
@@ -366,27 +436,41 @@ export default function FindingsPage() {
                         </span>
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                        <span className="mono truncate max-w-[36ch]">{f.endpoint || f.scan_target}</span>
+                        <span className="mono truncate max-w-[36ch]">
+                          {f.endpoint || f.scan_target}
+                        </span>
                         {f.cve && (
                           <Badge variant="outline" className="mono text-[10px]">
                             {f.cve}
                           </Badge>
                         )}
                         {f.cwe_id && (
-                          <Badge variant="outline" className="mono text-[10px] text-emerald-600 dark:text-emerald-400 border-emerald-400/30">
+                          <Badge
+                            variant="outline"
+                            className="mono text-[10px] text-emerald-600 dark:text-emerald-400 border-emerald-400/30"
+                          >
                             {f.cwe_id}
                           </Badge>
                         )}
                         {f.owasp && (
-                          <Badge variant="outline" className="mono text-[10px] text-amber-700 dark:text-amber-400 border-amber-400/30">
+                          <Badge
+                            variant="outline"
+                            className="mono text-[10px] text-amber-700 dark:text-amber-400 border-amber-400/30"
+                          >
                             {f.owasp}
                           </Badge>
                         )}
-                        <VerificationBadge verified={f.verified} tags={f.tags} />
+                        <VerificationBadge
+                          verified={f.verified}
+                          tags={f.tags}
+                        />
                         {typeof f.cvss === "number" && f.cvss > 0 && (
                           <span className="mono">CVSS {f.cvss.toFixed(1)}</span>
                         )}
-                        <span className="ml-auto truncate">→ {f.scan_target}</span>
+                        <div className="ml-auto flex items-center gap-2 truncate">
+                          <ProfileBadge profile={itemProfile} />
+                          <span className="truncate">→ {f.scan_target}</span>
+                        </div>
                       </div>
                     </Link>
                     <RowActionMenu
@@ -416,6 +500,27 @@ export default function FindingsPage() {
   );
 }
 
+function ProfileBadge({ profile }: { profile: ScanProfile }) {
+  const isBounty = profile === "bounty";
+  return (
+    <Badge
+      variant={isBounty ? "default" : "outline"}
+      className={
+        isBounty
+          ? "gap-1 border-amber-500/30 bg-amber-500/15 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 text-[10px]"
+          : "gap-1 text-muted-foreground text-[10px]"
+      }
+    >
+      {isBounty ? (
+        <Bug className="h-2.5 w-2.5" />
+      ) : (
+        <Crosshair className="h-2.5 w-2.5" />
+      )}
+      {isBounty ? "Bounty" : "Pentest"}
+    </Badge>
+  );
+}
+
 function BulkActionMenu({
   disabled,
   selectedCount,
@@ -440,7 +545,10 @@ function BulkActionMenu({
           </DropdownMenu.Label>
           <DropdownMenu.Separator className="-mx-1 my-1 h-px bg-border" />
           <DropdownMenu.Item
-            className={cn(menuItemClass, "text-red-600 focus:text-red-700 dark:text-red-400 dark:focus:text-red-300")}
+            className={cn(
+              menuItemClass,
+              "text-red-600 focus:text-red-700 dark:text-red-400 dark:focus:text-red-300",
+            )}
             onSelect={(event) => {
               event.preventDefault();
               onDelete();

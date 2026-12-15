@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/xalgord/xalgorix/v4/internal/scanctx"
 )
 
 // saveQueueState records best-effort progress updates after acceptance. The
@@ -30,11 +32,16 @@ func (s *Server) saveQueueState(idx int, req ScanRequest, progress ...queueProgr
 // dispatch without this request would be stranded after a process crash.
 func (s *Server) saveQueueStateDurable(idx int, req ScanRequest, progress ...queueProgress) error {
 	normalizeScanRequestActivity(&req)
+	profile := ""
+	if strings.TrimSpace(req.Profile) != "" {
+		profile = string(scanctx.NormalizeProfile(req.Profile))
+	}
 	state := QueueState{
 		InstanceID:     req.InstanceID,
 		Targets:        req.Targets,
 		CurrentIdx:     idx,
 		Instruction:    req.Instruction,
+		Profile:        profile,
 		ScanMode:       req.ScanMode,
 		StartedAt:      time.Now().Format(time.RFC3339),
 		Active:         true,
@@ -335,6 +342,7 @@ func scanRequestFromQueueState(state *QueueState, sourcePath string) ScanRequest
 	return ScanRequest{
 		Targets:              append([]string(nil), state.Targets[currentIdx:]...),
 		Instruction:          state.Instruction,
+		Profile:              state.Profile,
 		ScanMode:             state.ScanMode,
 		IsResume:             true,
 		ResumeQueueStatePath: sourcePath,
@@ -396,6 +404,9 @@ func fillResumeRequestDefaults(req *ScanRequest, defaults ScanRequest) {
 	if req.Instruction == "" {
 		req.Instruction = defaults.Instruction
 	}
+	if req.Profile == "" {
+		req.Profile = defaults.Profile
+	}
 	if req.ScanMode == "" {
 		req.ScanMode = defaults.ScanMode
 	}
@@ -439,6 +450,7 @@ func (s *Server) scanRequestForPausedInstance(instanceID string, inst *ScanInsta
 	defaultReq := ScanRequest{
 		Targets:        splitInstanceTargets(inst.Targets),
 		Instruction:    inst.Instruction,
+		Profile:        inst.Profile,
 		ScanMode:       inst.ScanMode,
 		SeverityFilter: append([]string(nil), inst.SeverityFilter...),
 		DiscordWebhook: inst.DiscordWebhook,

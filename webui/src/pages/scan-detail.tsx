@@ -70,7 +70,9 @@ import {
   menuItemClass,
 } from "@/lib/utils";
 import {
+  Bug,
   ChevronLeft,
+  Crosshair,
   Download,
   ExternalLink,
   MoreHorizontal,
@@ -89,7 +91,12 @@ import {
 } from "lucide-react";
 import { LiveFeed, type FeedFilter } from "@/components/live-feed";
 import { Pagination, DEFAULT_PAGE_SIZE } from "@/components/Pagination";
-import type { SubScanSummary, VulnSummary, WSEvent } from "@/types/api";
+import type {
+  ScanProfile,
+  SubScanSummary,
+  VulnSummary,
+  WSEvent,
+} from "@/types/api";
 
 export default function ScanDetailPage() {
   const { t } = useI18n();
@@ -244,6 +251,8 @@ export default function ScanDetailPage() {
             <span>
               Duration {formatDuration(scan.started_at, scan.finished_at)}
             </span>
+            <span className="hidden sm:inline">·</span>
+            <ProfileBadge profile={scan.profile} />
             {scan.scan_mode && (
               <>
                 <span className="hidden sm:inline">·</span>
@@ -340,7 +349,9 @@ export default function ScanDetailPage() {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle className="text-sm">{t("scanDetail.phaseProgress")}</CardTitle>
+            <CardTitle className="text-sm">
+              {t("scanDetail.phaseProgress")}
+            </CardTitle>
             <CardDescription>
               Xalgorix runs a {PHASES.length}-phase autonomous methodology.
               Currently:{" "}
@@ -400,7 +411,9 @@ export default function ScanDetailPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">{t("scanDetail.riskOverview")}</CardTitle>
+            <CardTitle className="text-sm">
+              {t("scanDetail.riskOverview")}
+            </CardTitle>
             <CardDescription>
               {(scan.vulns ?? []).length} findings
             </CardDescription>
@@ -413,7 +426,9 @@ export default function ScanDetailPage() {
         {!!scan.sub_scan_total && (
           <Card className="lg:col-span-3">
             <CardHeader>
-              <CardTitle className="text-sm">{t("scanDetail.wildcardCoverage")}</CardTitle>
+              <CardTitle className="text-sm">
+                {t("scanDetail.wildcardCoverage")}
+              </CardTitle>
               <CardDescription>
                 {scan.sub_scan_completed ?? 0} scanned ·{" "}
                 {scan.sub_scan_running ?? 0} running ·{" "}
@@ -475,7 +490,10 @@ export default function ScanDetailPage() {
           />
         </TabsContent>
         <TabsContent value="tokens">
-          <TokenUsageTab scanId={scan.id} running={status === "running" || status === "paused"} />
+          <TokenUsageTab
+            scanId={scan.id}
+            running={status === "running" || status === "paused"}
+          />
         </TabsContent>
         {!!scan.sub_scan_total && (
           <TabsContent value="subdomains">
@@ -487,6 +505,27 @@ export default function ScanDetailPage() {
         </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+function ProfileBadge({ profile }: { profile?: ScanProfile }) {
+  const isBounty = profile === "bounty";
+  return (
+    <Badge
+      variant={isBounty ? "default" : "outline"}
+      className={
+        isBounty
+          ? "gap-1 border-amber-500/30 bg-amber-500/15 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 font-normal"
+          : "gap-1 font-normal text-muted-foreground"
+      }
+    >
+      {isBounty ? (
+        <Bug className="h-3 w-3" />
+      ) : (
+        <Crosshair className="h-3 w-3" />
+      )}
+      {isBounty ? "Bug Bounty" : "Pentest"}
+    </Badge>
   );
 }
 
@@ -739,7 +778,9 @@ function FindingsTab({
 }) {
   const del = useDeleteVuln();
   const [selected, setSelected] = useState<VulnSummary | null>(null);
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
   const sorted = useMemo(
     () =>
       [...vulns].sort(
@@ -748,14 +789,17 @@ function FindingsTab({
     [vulns],
   );
   const findingsByKey = useMemo(
-    () => new Map(sorted.map((finding) => [findingKey(scanId, finding), finding])),
+    () =>
+      new Map(sorted.map((finding) => [findingKey(scanId, finding), finding])),
     [scanId, sorted],
   );
 
   const allSelected = sorted.length > 0 && selectedKeys.size === sorted.length;
 
   useEffect(() => {
-    const allKeys = new Set(sorted.map((finding) => findingKey(scanId, finding)));
+    const allKeys = new Set(
+      sorted.map((finding) => findingKey(scanId, finding)),
+    );
     setSelectedKeys((current) => {
       const next = new Set([...current].filter((key) => allKeys.has(key)));
       return next.size === current.size ? current : next;
@@ -772,7 +816,9 @@ function FindingsTab({
   }
 
   function selectAll() {
-    setSelectedKeys(new Set(sorted.map((finding) => findingKey(scanId, finding))));
+    setSelectedKeys(
+      new Set(sorted.map((finding) => findingKey(scanId, finding))),
+    );
   }
   function clearSelection() {
     setSelectedKeys(new Set());
@@ -785,10 +831,10 @@ function FindingsTab({
     const unique = new Map<string, { scanId: string; vulnId: string }>();
     for (const finding of selectedFindings) {
       const sourceScanId = findingSourceScanId(scanId, finding);
-      unique.set(
-        JSON.stringify([sourceScanId, finding.id]),
-        { scanId: sourceScanId, vulnId: finding.id },
-      );
+      unique.set(JSON.stringify([sourceScanId, finding.id]), {
+        scanId: sourceScanId,
+        vulnId: finding.id,
+      });
     }
     if (!unique.size) return;
     const label =
@@ -865,7 +911,9 @@ function FindingsTab({
                       <div className="flex flex-wrap items-center gap-2">
                         <SeverityBadge severity={f.severity} />
                         <FindingClassBadge vulnClass={f.vuln_class} />
-                        <h3 className="font-medium text-foreground">{f.title}</h3>
+                        <h3 className="font-medium text-foreground">
+                          {f.title}
+                        </h3>
                         {f.cve && (
                           <Badge variant="outline" className="mono">
                             {f.cve}
@@ -887,7 +935,10 @@ function FindingsTab({
                             {f.owasp}
                           </Badge>
                         )}
-                        <VerificationBadge verified={f.verified} tags={f.tags} />
+                        <VerificationBadge
+                          verified={f.verified}
+                          tags={f.tags}
+                        />
                       </div>
                       {f.description && (
                         <p className="text-sm leading-relaxed text-muted-foreground line-clamp-3">
@@ -896,7 +947,9 @@ function FindingsTab({
                       )}
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                         {f.target && <span className="mono">{f.target}</span>}
-                        {f.endpoint && <span className="mono">{f.endpoint}</span>}
+                        {f.endpoint && (
+                          <span className="mono">{f.endpoint}</span>
+                        )}
                         {f.method && <span className="mono">{f.method}</span>}
                       </div>
                     </div>
@@ -955,7 +1008,10 @@ function BulkActionMenu({
           </DropdownMenu.Label>
           <DropdownMenu.Separator className="-mx-1 my-1 h-px bg-border" />
           <DropdownMenu.Item
-            className={cn(menuItemClass, "text-red-600 focus:text-red-700 dark:text-red-400 dark:focus:text-red-300")}
+            className={cn(
+              menuItemClass,
+              "text-red-600 focus:text-red-700 dark:text-red-400 dark:focus:text-red-300",
+            )}
             onSelect={(event) => {
               event.preventDefault();
               onDelete();
@@ -1064,7 +1120,10 @@ function FindingDetailsDialog({
                     {finding.owasp}
                   </Badge>
                 )}
-                <VerificationBadge verified={finding.verified} tags={finding.tags} />
+                <VerificationBadge
+                  verified={finding.verified}
+                  tags={finding.tags}
+                />
               </div>
               <DialogTitle className="min-w-0 pr-8 text-lg [overflow-wrap:anywhere]">
                 {finding.title}
@@ -1226,9 +1285,7 @@ function EventsTab({
         emptyTitle="No events yet"
         emptyDescription="Once the scan starts producing output it will stream here."
       />
-      {status === "running" && (
-        <ScanGuidanceComposer instanceId={instanceId} />
-      )}
+      {status === "running" && <ScanGuidanceComposer instanceId={instanceId} />}
     </div>
   );
 }
@@ -1260,7 +1317,8 @@ function ScanGuidanceComposer({ instanceId }: { instanceId: string }) {
       setMessage("");
       setFeedback({
         kind: "success",
-        text: result.response || "Guidance queued for the next agent iteration.",
+        text:
+          result.response || "Guidance queued for the next agent iteration.",
       });
     } catch (err) {
       setFeedback({
@@ -1277,8 +1335,8 @@ function ScanGuidanceComposer({ instanceId }: { instanceId: string }) {
       <CardHeader className="pb-3">
         <CardTitle className="text-sm">{t("scanDetail.guideScan")}</CardTitle>
         <CardDescription>
-          Send a priority or correction to this agent. It will pick it up on
-          its next iteration without interrupting the scan.
+          Send a priority or correction to this agent. It will pick it up on its
+          next iteration without interrupting the scan.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -1337,7 +1395,8 @@ function ScanGuidanceComposer({ instanceId }: { instanceId: string }) {
           <span
             aria-live="polite"
             className={cn(
-              feedback?.kind === "success" && "text-emerald-600 dark:text-emerald-400",
+              feedback?.kind === "success" &&
+                "text-emerald-600 dark:text-emerald-400",
               feedback?.kind === "error" && "text-red-600 dark:text-red-400",
             )}
           >
@@ -1356,6 +1415,10 @@ function ConfigTab({
   scan: NonNullable<ReturnType<typeof useScan>["data"]>;
 }) {
   const items: Array<{ k: string; v: ReactNode }> = [
+    {
+      k: "Engagement profile",
+      v: scan.profile === "bounty" ? "Bug Bounty" : "Pentest",
+    },
     { k: "Scan mode", v: scan.scan_mode || "—" },
     {
       k: "Recon access",

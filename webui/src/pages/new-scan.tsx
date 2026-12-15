@@ -2,7 +2,9 @@ import { useNavigate } from "react-router-dom";
 import { useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n";
 import {
+  Bug,
   ChevronLeft,
+  Crosshair,
   FileText,
   ImageIcon,
   Loader2,
@@ -29,8 +31,34 @@ import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { PHASES } from "@/components/phase-progress";
 import { api } from "@/api/client";
-import { useAuthProfiles, useLLMSettings, useProviders, useStartScan } from "@/api/queries";
+import {
+  useAuthProfiles,
+  useLLMSettings,
+  useProviders,
+  useStartScan,
+} from "@/api/queries";
 import { cn } from "@/lib/utils";
+import type { ScanProfile } from "@/types/api";
+
+const SCAN_PROFILES: Array<{
+  value: ScanProfile;
+  label: string;
+  badge: string;
+  hint: string;
+}> = [
+  {
+    value: "pentest",
+    label: "Pentest",
+    badge: "Standard",
+    hint: "Comprehensive coverage across all vulnerability classes, misconfigurations, and hardening findings.",
+  },
+  {
+    value: "bounty",
+    label: "Bug Bounty",
+    badge: "High-Signal",
+    hint: "Strict scope enforcement, duplicate suppression, and exploitability-verified high/critical impact focus.",
+  },
+];
 
 const SCAN_MODES = [
   {
@@ -78,6 +106,7 @@ export default function NewScanPage() {
 
   const [targetsText, setTargetsText] = useState("");
   const [name, setName] = useState("");
+  const [profile, setProfile] = useState<ScanProfile>("pentest");
   const [scanMode, setScanMode] = useState("single");
   const [reconMode, setReconMode] = useState<ActivityMode>("active");
   const [scanIntensity, setScanIntensity] = useState<ActivityMode>("active");
@@ -175,7 +204,9 @@ export default function NewScanPage() {
       (f) => !/\.(json|ya?ml|har|xml|apk|apks|xapk|aab|txt)$/i.test(f.name),
     );
     if (bad) {
-      setError("Context must be an OpenAPI/Swagger spec, HAR, Postman collection (+ environment), Burp export, or Android app (.json, .yaml, .yml, .har, .xml, .apk, .apks, .xapk, .aab).");
+      setError(
+        "Context must be an OpenAPI/Swagger spec, HAR, Postman collection (+ environment), Burp export, or Android app (.json, .yaml, .yml, .har, .xml, .apk, .apks, .xapk, .aab).",
+      );
       return;
     }
     setContextUploading(true);
@@ -183,7 +214,8 @@ export default function NewScanPage() {
       const res = await api.uploadContext(files);
       setContextPath(res.path);
       const fmts = (res.formats || []).join(", ") || "context";
-      const label = files.length === 1 ? files[0].name : `${files.length} files`;
+      const label =
+        files.length === 1 ? files[0].name : `${files.length} files`;
       setContextInfo(
         `${label} — ${res.endpoints} endpoint${res.endpoints === 1 ? "" : "s"} seeded (${fmts})${res.has_auth ? " · auth captured" : ""}`,
       );
@@ -209,6 +241,7 @@ export default function NewScanPage() {
       const res = await startScan.mutateAsync({
         targets,
         name: name.trim() || undefined,
+        profile,
         scan_mode: scanMode,
         instruction: instruction.trim() || undefined,
         phases: selectedPhases.length ? selectedPhases : undefined,
@@ -263,7 +296,9 @@ export default function NewScanPage() {
       <form onSubmit={onSubmit} className="space-y-5">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{t("newScan.section.targets")}</CardTitle>
+            <CardTitle className="text-base">
+              {t("newScan.section.targets")}
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
@@ -308,21 +343,78 @@ export default function NewScanPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{t("newScan.section.securityContext")}</CardTitle>
+            <CardTitle className="text-base">Engagement profile</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {SCAN_PROFILES.map((p) => {
+                const active = profile === p.value;
+                const Icon = p.value === "bounty" ? Bug : Crosshair;
+                return (
+                  <button
+                    type="button"
+                    key={p.value}
+                    onClick={() => setProfile(p.value)}
+                    className={cn(
+                      "rounded-md border border-border bg-card p-3 text-left transition-colors",
+                      "hover:border-foreground/30",
+                      active &&
+                        "border-primary/70 bg-primary/5 ring-1 ring-primary/30",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-sm font-medium">
+                        <Icon className="h-4 w-4 text-primary" />
+                        {p.label}
+                      </span>
+                      <Badge
+                        variant={p.value === "bounty" ? "default" : "outline"}
+                        className="text-[10px]"
+                      >
+                        {p.badge}
+                      </Badge>
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground text-pretty">
+                      {p.hint}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              {t("newScan.section.securityContext")}
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <p className="text-[11px] text-muted-foreground text-pretty">
-              Attach an <span className="font-medium text-foreground">OpenAPI/Swagger spec</span>,{" "}
-              <span className="font-medium text-foreground">HAR capture</span>, or{" "}
-              <span className="font-medium text-foreground">Postman collection</span>,{" "}
-              <span className="font-medium text-foreground">Burp export</span>, or an{" "}
-              <span className="font-medium text-foreground">Android APK</span>. Xalgorix
-              seeds the scan with the target&apos;s real endpoints and parameters (and any captured
-              session), so it tests the actual attack surface instead of relying on crawling. This
-              is the single biggest boost to black-box coverage. You can attach{" "}
-              <span className="font-medium text-foreground">multiple files at once</span> — e.g. a
-              Postman collection plus its environment — and Xalgorix resolves{" "}
-              <code className="text-foreground">{"{{variables}}"}</code> and auth across them.
+              Attach an{" "}
+              <span className="font-medium text-foreground">
+                OpenAPI/Swagger spec
+              </span>
+              , <span className="font-medium text-foreground">HAR capture</span>
+              , or{" "}
+              <span className="font-medium text-foreground">
+                Postman collection
+              </span>
+              , <span className="font-medium text-foreground">Burp export</span>
+              , or an{" "}
+              <span className="font-medium text-foreground">Android APK</span>.
+              Xalgorix seeds the scan with the target&apos;s real endpoints and
+              parameters (and any captured session), so it tests the actual
+              attack surface instead of relying on crawling. This is the single
+              biggest boost to black-box coverage. You can attach{" "}
+              <span className="font-medium text-foreground">
+                multiple files at once
+              </span>{" "}
+              — e.g. a Postman collection plus its environment — and Xalgorix
+              resolves{" "}
+              <code className="text-foreground">{"{{variables}}"}</code> and
+              auth across them.
             </p>
             <div className="flex items-center gap-3">
               <label
@@ -377,28 +469,37 @@ export default function NewScanPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{t("newScan.section.authAccess")}</CardTitle>
+            <CardTitle className="text-base">
+              {t("newScan.section.authAccess")}
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="targetAuth">{t("newScan.label.authSession")}</Label>
+              <Label htmlFor="targetAuth">
+                {t("newScan.label.authSession")}
+              </Label>
               <Textarea
                 id="targetAuth"
-                placeholder={"Cookie: session=abc123; Authorization: Bearer eyJ…"}
+                placeholder={
+                  "Cookie: session=abc123; Authorization: Bearer eyJ…"
+                }
                 value={targetAuth}
                 onChange={(e) => setTargetAuth(e.target.value)}
                 rows={2}
                 className="mono text-xs"
               />
               <p className="text-[11px] text-muted-foreground text-pretty">
-                Applied automatically to every request so the agent tests the post-login surface
-                (IDOR/BOLA, privilege escalation, business logic). One{" "}
-                <span className="mono">Header: value</span> per line, or semicolon-separated.
-                Credentials are redacted from the event stream, logs, and reports.
+                Applied automatically to every request so the agent tests the
+                post-login surface (IDOR/BOLA, privilege escalation, business
+                logic). One <span className="mono">Header: value</span> per
+                line, or semicolon-separated. Credentials are redacted from the
+                event stream, logs, and reports.
               </p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="targetAuthB">{t("newScan.label.secondAccount")}</Label>
+              <Label htmlFor="targetAuthB">
+                {t("newScan.label.secondAccount")}
+              </Label>
               <Textarea
                 id="targetAuthB"
                 placeholder={"Cookie: session=DIFFERENT_USER…"}
@@ -408,9 +509,9 @@ export default function NewScanPage() {
                 className="mono text-xs"
               />
               <p className="text-[11px] text-muted-foreground text-pretty">
-                A DISTINCT second account. The agent uses it to prove horizontal access control —
-                reaching account A&apos;s objects with account B&apos;s session confirms BOLA/IDOR
-                with concrete evidence.
+                A DISTINCT second account. The agent uses it to prove horizontal
+                access control — reaching account A&apos;s objects with account
+                B&apos;s session confirms BOLA/IDOR with concrete evidence.
               </p>
             </div>
           </CardContent>
@@ -418,7 +519,9 @@ export default function NewScanPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{t("newScan.section.targetAccess")}</CardTitle>
+            <CardTitle className="text-base">
+              {t("newScan.section.targetAccess")}
+            </CardTitle>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
@@ -487,11 +590,15 @@ export default function NewScanPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{t("newScan.section.reportBranding")}</CardTitle>
+            <CardTitle className="text-base">
+              {t("newScan.section.reportBranding")}
+            </CardTitle>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-[1fr_220px]">
             <div className="space-y-2">
-              <Label htmlFor="companyName">{t("newScan.label.brandName")}</Label>
+              <Label htmlFor="companyName">
+                {t("newScan.label.brandName")}
+              </Label>
               <Input
                 id="companyName"
                 placeholder="Shown on the PDF cover"
@@ -568,7 +675,9 @@ export default function NewScanPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{t("newScan.section.scanMode")}</CardTitle>
+            <CardTitle className="text-base">
+              {t("newScan.section.scanMode")}
+            </CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -660,7 +769,9 @@ export default function NewScanPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{t("newScan.section.refinement")}</CardTitle>
+            <CardTitle className="text-base">
+              {t("newScan.section.refinement")}
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
@@ -692,7 +803,9 @@ export default function NewScanPage() {
             </div>
             <Separator />
             <div className="space-y-2">
-              <Label htmlFor="instr">{t("newScan.label.customInstruction")}</Label>
+              <Label htmlFor="instr">
+                {t("newScan.label.customInstruction")}
+              </Label>
               <Textarea
                 id="instr"
                 placeholder="e.g. Focus on the payment flow at /checkout and skip /static/."
@@ -710,8 +823,9 @@ export default function NewScanPage() {
                 onChange={(e) => setModel(e.target.value)}
               />
               <p className="text-[11px] text-muted-foreground">
-                Override the model for this scan. Leave blank to use the
-                server default{llmQuery.data?.model ? ` (${llmQuery.data.model})` : ""}.
+                Override the model for this scan. Leave blank to use the server
+                default{llmQuery.data?.model ? ` (${llmQuery.data.model})` : ""}
+                .
               </p>
             </div>
             <div className="space-y-2">
@@ -735,8 +849,8 @@ export default function NewScanPage() {
                 </SelectContent>
               </Select>
               <p className="text-[11px] text-muted-foreground">
-                Pick a stored credential profile to route this scan
-                through. Manage profiles under Settings → Providers.
+                Pick a stored credential profile to route this scan through.
+                Manage profiles under Settings → Providers.
               </p>
             </div>
           </CardContent>

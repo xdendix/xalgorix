@@ -1,6 +1,8 @@
 // Types mirror Go structs in internal/web/server.go.
 // These are inferred from the actual backend, not invented.
 
+export type ScanProfile = "pentest" | "bounty";
+
 export interface VulnSummary {
   id: string;
   source_scan_id?: string;
@@ -29,6 +31,13 @@ export interface VulnSummary {
   // "verified" (independently reproduced) or "needs-manual-verification"
   // (preserved but not confirmed — a human must review it).
   tags?: string[];
+}
+
+export interface FlatFinding extends VulnSummary {
+  scan_id: string;
+  scan_target: string;
+  scan_started_at: string;
+  scan_profile?: ScanProfile;
 }
 
 export interface WSEvent {
@@ -67,6 +76,7 @@ export interface ScanInstance extends AssessmentOutcome {
   name?: string;
   targets: string;
   parent_target?: string;
+  profile?: ScanProfile;
   status: string;
   started_at: string;
   finished_at?: string;
@@ -113,6 +123,7 @@ export interface ScanRecord extends AssessmentOutcome {
   name?: string;
   target: string;
   parent_target?: string;
+  profile?: ScanProfile;
   started_at: string;
   finished_at?: string;
   status: string;
@@ -166,6 +177,7 @@ export interface ScanEventsPage {
 export interface ScanListItem {
   id: string;
   target: string;
+  profile?: ScanProfile;
   started_at: string;
   status: string;
   scan_mode?: string;
@@ -192,6 +204,7 @@ export interface ListParams {
   q?: string;
   status?: string;
   mode?: string;
+  profile?: string;
 }
 
 export interface InstancesResponse {
@@ -258,6 +271,7 @@ export interface AuthStatus {
 export interface ScanRequest {
   targets: string[];
   instruction?: string;
+  profile?: ScanProfile;
   scan_mode?: string;
   model?: string;
   api_key?: string;
@@ -312,7 +326,13 @@ export interface CatalogEntry {
   // matching sub-form (api_key / oauth / none) without duplicating
   // the catalog's policy. Older servers omit this field entirely.
   authMethods?: Array<"api_key" | "oauth" | "none">;
-  flow?: "" | "pkce" | "device_code" | "setup_token" | "claude_cli_reuse" | "codex_cli_reuse";
+  flow?:
+    | ""
+    | "pkce"
+    | "device_code"
+    | "setup_token"
+    | "claude_cli_reuse"
+    | "codex_cli_reuse";
   clientID?: string;
   authorizationEndpoint?: string;
   tokenEndpoint?: string;
@@ -408,6 +428,7 @@ export interface QueueStatus {
   current_idx?: number;
   remaining?: number;
   instruction?: string;
+  profile?: ScanProfile;
   scan_mode?: string;
   recon_mode?: "active" | "passive";
   scan_intensity?: "active" | "passive";
@@ -544,6 +565,7 @@ export interface ScanSchedule {
   enabled: boolean;
   targets: string[];
   instruction?: string;
+  profile?: ScanProfile;
   scan_mode: string;
   severity_filter?: string[];
   phases?: number[];

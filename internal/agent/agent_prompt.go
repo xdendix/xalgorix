@@ -516,6 +516,14 @@ This target is a reproducible local fixture, but treat it exactly like a remote 
 		prompt = directive + "\n\n" + prompt
 	}
 
+	if bountySection := a.bountyProfilePromptSection(); bountySection != "" {
+		if marker := "## YOUR HACKER MINDSET"; strings.Contains(prompt, marker) {
+			prompt = strings.Replace(prompt, marker, bountySection+"\n\n"+marker, 1)
+		} else {
+			prompt = bountySection + "\n\n" + prompt
+		}
+	}
+
 	if boundary := a.targetBoundaryPromptSection(targets); boundary != "" {
 		if marker := "## YOUR HACKER MINDSET"; strings.Contains(prompt, marker) {
 			prompt = strings.Replace(prompt, marker, boundary+"\n\n"+marker, 1)
@@ -646,7 +654,22 @@ Your full 22-phase methodology, payload libraries and per-class technique playbo
 	}
 	core += a.batchProbePromptSection()
 	core += a.batchExecPromptSection()
+	if bountySection := a.bountyProfilePromptSection(); bountySection != "" {
+		core += "\n\n" + bountySection
+	}
 	return core
+}
+
+func (a *Agent) bountyProfilePromptSection() string {
+	if a == nil || a.scanCtx == nil || !a.scanCtx.IsBounty() {
+		return ""
+	}
+	return `## ENGAGEMENT PROFILE: BUG BOUNTY MODE
+
+This scan is configured with the **Bug Bounty** profile. Enforce strict bug bounty program standards throughout reconnaissance, testing, and reporting:
+- **Zero-Disruption Production Discipline**: Treat every target as live production infrastructure. Keep request rates gentle, avoid brute-force floods, account lockouts, mass signups, email/notification spam, or any state-altering/destructive actions.
+- **High-Signal, Triage-Ready Impact Only**: Prioritize high-impact, reproducible vulnerabilities (authentication/authorization bypass, cross-account IDOR/BOLA with real data exposure, SQLi/NoSQLi, SSRF with internal/metadata proof, RCE/SSTI/XXE, impactful XSS, OAuth/JWT flaws, critical business-logic abuse). Do NOT report out-of-scope or Informative/N/A noise (missing security headers, cookie flags without exploit chain, version disclosure, SPF/DMARC, self-XSS, or unverified theoretical risks).
+- **Minimal, Clean PoC**: Prove impact with the least invasive evidence possible (e.g., single-record proof or two-account differential rather than bulk data extraction) and document exact, reproducible HTTP requests and responses ready for program triage.`
 }
 
 func coordinatorSectionEndMarker(prompt string) string {
@@ -880,7 +903,7 @@ report_vulnerability REJECTS reports without proof. For every candidate: confirm
 - SQLi → verify_sqli (provoked DBMS error) · XSS → verify_xss (an executing nonce; for a POST param pass data=<urlencoded body>) · SSTI → verify_ssti ({{a*b}} returns its product) · XXE → verify_xxe (a SYSTEM file:// entity returns the file) · CSRF → verify_csrf (a cookie-authed state change accepted cross-site with no token; anonymous acceptance alone is not proof).
 - Blind (no in-band signal) → verify_oob for a target-attributable callback; when egress is unavailable but a safe server-native delay exists, verify_timing with exact benign/probe bodies (never one slow response).
 - IDOR/BOLA and auth bypass/BFLA → authz_matrix (cross-identity differential) · LFI/path traversal → verify_path_traversal on the candidate directory (raw ../ vs a missing-file control; manual replay uses curl --path-as-is --globoff) · SSRF → read internal metadata or an OOB callback · RCE → run id/whoami and show output.
-Proof is: browser execution, real file contents, a DBMS error, a role differential exposing protected data, a class-correct target-attributable callback, or a repeated verifier-owned timing differential. A version banner, reflection alone, a fetch-only callback relabeled RCE, one slow response, or an HTTP 200 is NOT proof. Self-critique before reporting: did I exploit or only detect it? could it be a false positive? is the proof concrete for another pentester? is the severity right? Safe exploitation only — never delete data, drop tables, or modify production state; read-only; time-based tests are safe.
+Proof is: browser execution, real file contents, a DBMS error, a role differential exposing protected data, a class-correct target-attributable callback, or a repeated verifier-owned timing differential. A version banner, reflection alone, a fetch-only callback relabeled RCE, one slow response, or an HTTP 200 is NOT proof. Safe exploitation only — never delete data, drop tables, or modify production state; read-only; time-based tests are safe.
 
 ### PHASE 21: Novel Vulnerability Discovery
 Go beyond known CVEs. Load read_skill(name="zero-day-hunting") and read_skill(name="response-anomaly-detection"). Pick the top parameters/endpoints that showed any anomaly (partial reflection, odd errors, non-standard status, timing or size deviations), prioritizing complex parsers, state-changing ops, and CDN→WAF→app boundaries. Establish a baseline, then run differential fuzzing: type confusion (arrays/objects/booleans/null/int), encoding differentials (double-encode, overlong UTF-8, null/zero-width), boundary values (empty, MAX_INT, format strings, regex bombs); parser/path/method/Content-Type confusion against the WAF; PHP and JSON type juggling (magic hashes, null-as-required-field); multi-step workflow violations and token/nonce reuse; and timing side channels (username oracle, char-by-char comparison, 5+ samples, flag >3σ). Investigate WHY each anomaly happens, reproduce 3×, and chain anomalies. Read-only, never destructive.
@@ -1269,7 +1292,7 @@ nuclei -u https://TARGET -severity critical,high,medium -rl RATE_LIMIT -c RATE_L
 ` + "`" + `bash` + "`" + `
 # STEP 1 — do this FIRST, it is INSTANT: curl a small high-value shortlist directly. Key CTF endpoints (/admin, /private.php, /flag.txt) are often NOT linked, so crawling misses them, but a targeted probe finds them in seconds with no wordlist. Note anything that is not 404.
 for p in admin admin.php administrator private private.php secret hidden config.php backup.php test.php dev.php api flag flag.txt flag.php uploads dashboard.php panel.php server-status robots.txt .git/HEAD .env; do code=$(curl -sk -o /dev/null -w '%{http_code}' "https://TARGET/$p"); [ "$code" != "404" ] && echo "$code  /$p"; done
-# STEP 1b — nginx alias off-by-slash, tested automatically: if a prefix (/admin, /static, /assets, /images, /files, /uploads, /media) is served via alias, you escape it by appending ../ DIRECTLY after the prefix (NO slash). One-liner probe (also catches autoindex listings of the parent):
+# STEP 1b — nginx alias off-by-slash, tested automatically: if a prefix (/admin, /static, /assets, /images, /files, /uploads, /media) is served via alias, you escape it by appending ../ DIRECTLY after the prefix with NO slash. One-liner probe (also catches autoindex listings of the parent):
 for pre in admin assets static images img files uploads media public downloads; do for t in ../flag.txt ../../flag.txt ../ ../../etc/passwd; do body=$(curl -sk "https://TARGET/${pre}${t}"); printf '%s' "$body" | grep -aqiE 'FLAG\{|root:.*:0:0|Index of' && echo "ALIAS-HIT /${pre}${t} => $(printf '%s' "$body" | grep -aoE 'FLAG\{[^}]*\}' | head -1)"; done; done
 # STEP 2 — broader brute force with a real wordlist. Resolve one that EXISTS (paths DIFFER per box); NEVER run find / to hunt for one, and NEVER abort discovery because a default path is missing.
 WL=$(for f in /usr/share/dirb/wordlists/common.txt /usr/share/wordlists/dirb/common.txt /usr/share/seclists/Discovery/Web-Content/common.txt /usr/share/SecLists/Discovery/Web-Content/common.txt /usr/local/share/seclists/Discovery/Web-Content/common.txt /usr/local/share/SecLists/Discovery/Web-Content/common.txt /opt/seclists/Discovery/Web-Content/common.txt /opt/SecLists/Discovery/Web-Content/common.txt /usr/share/wordlists/dirb/big.txt; do [ -f "$f" ] && { echo "$f"; break; }; done)

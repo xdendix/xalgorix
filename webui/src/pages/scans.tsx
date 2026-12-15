@@ -3,6 +3,7 @@ import { useI18n } from "@/i18n";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,12 +17,20 @@ import { ScanStatusPill } from "@/components/scan-status-pill";
 import { EmptyState, ErrorState } from "@/components/states";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDeleteScan, useScansPage } from "@/api/queries";
-import { cn, timeAgo, shortId, menuContentClass, menuItemClass } from "@/lib/utils";
+import {
+  cn,
+  timeAgo,
+  shortId,
+  menuContentClass,
+  menuItemClass,
+} from "@/lib/utils";
 import { useDebounced } from "@/lib/use-debounced";
-import type { ScanListItem } from "@/types/api";
+import type { ScanListItem, ScanProfile } from "@/types/api";
 import { Pagination, DEFAULT_PAGE_SIZE } from "@/components/Pagination";
 import {
   ArrowUpDown,
+  Bug,
+  Crosshair,
   Download,
   ExternalLink,
   MoreHorizontal,
@@ -36,6 +45,7 @@ export default function ScansPage() {
   const { t } = useI18n();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<string>("all");
+  const [profile, setProfile] = useState<string>("all");
   const [newOpen, setNewOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [page, setPage] = useState(1);
@@ -45,13 +55,14 @@ export default function ScansPage() {
   // Reset to the first page whenever the filters change shape.
   useEffect(() => {
     setPage(1);
-  }, [debouncedQ, status, pageSize]);
+  }, [debouncedQ, status, profile, pageSize]);
 
   const { data, isLoading, error, refetch } = useScansPage({
     page,
     size: pageSize,
     q: debouncedQ,
     status,
+    profile,
   });
   const del = useDeleteScan();
 
@@ -111,9 +122,7 @@ export default function ScansPage() {
           <h1 className="font-sans text-2xl font-semibold tracking-tight">
             {t("scans.title")}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            {t("scans.subtitle")}
-          </p>
+          <p className="text-sm text-muted-foreground">{t("scans.subtitle")}</p>
         </div>
       </header>
 
@@ -129,6 +138,16 @@ export default function ScansPage() {
                 className="pl-9"
               />
             </div>
+            <Select value={profile} onValueChange={setProfile}>
+              <SelectTrigger className="w-full sm:w-40">
+                <SelectValue placeholder="All profiles" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All profiles</SelectItem>
+                <SelectItem value="pentest">Pentest</SelectItem>
+                <SelectItem value="bounty">Bug Bounty</SelectItem>
+              </SelectContent>
+            </Select>
             <Select value={status} onValueChange={setStatus}>
               <SelectTrigger className="w-full sm:w-44">
                 <SelectValue placeholder={t("scans.allStatuses")} />
@@ -223,6 +242,27 @@ export default function ScansPage() {
   );
 }
 
+function ProfileBadge({ profile }: { profile?: ScanProfile }) {
+  const isBounty = profile === "bounty";
+  return (
+    <Badge
+      variant={isBounty ? "default" : "outline"}
+      className={
+        isBounty
+          ? "gap-1 bg-amber-500/15 text-amber-700 hover:bg-amber-500/20 border-amber-500/30 dark:text-amber-300 text-[10px]"
+          : "gap-1 text-muted-foreground text-[10px]"
+      }
+    >
+      {isBounty ? (
+        <Bug className="h-2.5 w-2.5" />
+      ) : (
+        <Crosshair className="h-2.5 w-2.5" />
+      )}
+      {isBounty ? "Bounty" : "Pentest"}
+    </Badge>
+  );
+}
+
 function ScanTable({
   scans,
   selectedIds,
@@ -262,11 +302,14 @@ function ScanTable({
                   Target{" "}
                   <ArrowUpDown className="ml-1 inline h-3 w-3 opacity-60" />
                 </Th>
+                <Th>Profile</Th>
                 <Th>{t("scans.col.status")}</Th>
                 <Th>{t("scans.col.findings")}</Th>
                 <Th>{t("scans.col.tokens")}</Th>
                 <Th>{t("scans.col.started")}</Th>
-                <Th className="w-12 pr-4 text-right">{t("scans.col.actions")}</Th>
+                <Th className="w-12 pr-4 text-right">
+                  {t("scans.col.actions")}
+                </Th>
               </tr>
             </thead>
             <tbody>
@@ -309,6 +352,9 @@ function ScanTable({
                         </div>
                       )}
                     </Link>
+                  </Td>
+                  <Td>
+                    <ProfileBadge profile={s.profile} />
                   </Td>
                   <Td>
                     <ScanStatusPill status={s.status} />
@@ -424,7 +470,10 @@ function BulkActionMenu({
           </DropdownMenu.Label>
           <DropdownMenu.Separator className="-mx-1 my-1 h-px bg-border" />
           <DropdownMenu.Item
-            className={cn(menuItemClass, "text-red-600 focus:text-red-700 dark:text-red-400 dark:focus:text-red-300")}
+            className={cn(
+              menuItemClass,
+              "text-red-600 focus:text-red-700 dark:text-red-400 dark:focus:text-red-300",
+            )}
             onSelect={(event) => {
               event.preventDefault();
               onDelete();

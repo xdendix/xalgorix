@@ -63,6 +63,7 @@ func (s *Server) handleSchedules(w http.ResponseWriter, r *http.Request) {
 		if req.Interval == "" {
 			req.Interval = "daily"
 		}
+		normalizeScheduleProfile(&req)
 		normalizeScheduleActivity(&req)
 		if err := normalizeScheduleTiming(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -124,6 +125,7 @@ func (s *Server) handleScheduleDetail(w http.ResponseWriter, r *http.Request) {
 		req := ScanRequest{
 			Targets:        sch.Targets,
 			Instruction:    sch.Instruction,
+			Profile:        sch.Profile,
 			ScanMode:       sch.ScanMode,
 			SeverityFilter: sch.SeverityFilter,
 			Phases:         sch.Phases,
@@ -180,6 +182,7 @@ func (s *Server) handleScheduleDetail(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		normalizeScheduleProfile(&req)
 		normalizeScheduleActivity(&req)
 		if err := normalizeScheduleTiming(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -198,6 +201,7 @@ func (s *Server) handleScheduleDetail(w http.ResponseWriter, r *http.Request) {
 		sch.Enabled = req.Enabled
 		sch.Targets = req.Targets
 		sch.Instruction = req.Instruction
+		sch.Profile = req.Profile
 		sch.ScanMode = req.ScanMode
 		sch.SeverityFilter = req.SeverityFilter
 		sch.Phases = req.Phases

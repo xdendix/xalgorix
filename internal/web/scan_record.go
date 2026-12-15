@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xalgord/xalgorix/v4/internal/scanctx"
 	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
 )
 
@@ -45,6 +46,7 @@ func (s *Server) freshScanRecordForSession(sess *scanSession, startedAt string) 
 		Name:                     sess.name,
 		Target:                   sess.target,
 		ParentTarget:             sess.parentTarget,
+		Profile:                  string(scanctx.NormalizeProfile(sess.profile)),
 		ScanMode:                 sess.scanMode,
 		Instruction:              sess.userInstruction,
 		SeverityFilter:           append([]string(nil), sess.severityFilter...),
@@ -78,6 +80,11 @@ func (s *Server) refreshResumedScanRecord(rec *ScanRecord, sess *scanSession, fa
 	}
 	rec.Target = sess.target
 	rec.ParentTarget = sess.parentTarget
+	if strings.TrimSpace(sess.profile) != "" {
+		rec.Profile = string(scanctx.NormalizeProfile(sess.profile))
+	} else {
+		rec.Profile = string(scanctx.NormalizeProfile(rec.Profile))
+	}
 	rec.ScanMode = sess.scanMode
 	if sess.userInstruction != "" || rec.Instruction == "" {
 		rec.Instruction = sess.userInstruction
@@ -291,6 +298,9 @@ func (s *Server) seedResumeInstanceFromRecord(inst *ScanInstance, req ScanReques
 	}
 	if rec.Target != "" && strings.TrimSpace(inst.Targets) == "" {
 		inst.Targets = rec.Target
+	}
+	if rec.Profile != "" {
+		inst.Profile = string(scanctx.NormalizeProfile(rec.Profile))
 	}
 	if rec.ScanMode != "" {
 		inst.ScanMode = rec.ScanMode

@@ -1,4 +1,4 @@
-import type { VulnSummary } from "@/types/api";
+import type { ScanProfile, VulnSummary } from "@/types/api";
 import { normalizeSeverity } from "@/lib/utils";
 
 /**
@@ -9,6 +9,7 @@ export interface FlatFinding extends VulnSummary {
   scan_id: string;
   scan_target: string;
   scan_started_at: string;
+  profile?: ScanProfile;
 }
 
 /**
@@ -46,7 +47,10 @@ export function dedupFindings(findings: FlatFinding[]): FlatFinding[] {
       `${(f.title ?? "").toLowerCase()}|` +
       `${normalizeSeverity(f.severity)}`;
     const existing = map.get(key);
-    if (!existing || (f.scan_started_at ?? "") > (existing.scan_started_at ?? "")) {
+    if (
+      !existing ||
+      (f.scan_started_at ?? "") > (existing.scan_started_at ?? "")
+    ) {
       map.set(key, f);
     }
   }

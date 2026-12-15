@@ -367,6 +367,7 @@ func rerunRequestFromInstance(inst *ScanInstance, machineCaller bool) ScanReques
 	return ScanRequest{
 		Targets:             strings.Split(inst.Targets, ", "),
 		Instruction:         inst.Instruction,
+		Profile:             inst.Profile,
 		ScanMode:            inst.ScanMode,
 		SeverityFilter:      inst.SeverityFilter,
 		DiscordWebhook:      inst.DiscordWebhook,
@@ -404,15 +405,16 @@ func logRecover(label string) {
 type ScanRequest struct {
 	Targets        []string `json:"targets"`
 	Instruction    string   `json:"instruction"`
-	ScanMode       string   `json:"scan_mode"`       // "single" or "wildcard"
-	Model          string   `json:"model"`           // e.g. "openai/gpt-5.6"
-	APIKey         string   `json:"api_key"`         // provider API key
-	APIBase        string   `json:"api_base"`        // provider API base URL
-	DiscordWebhook string   `json:"discord_webhook"` // Discord webhook URL
-	SeverityFilter []string `json:"severity_filter"` // e.g. ["critical", "high"]
-	Name           string   `json:"name"`            // user-defined scan name
-	SaveOnly       bool     `json:"save_only"`       // if true, save scan config without starting
-	Phases         []int    `json:"phases"`          // selected methodology phases (empty = all)
+	Profile        string   `json:"profile,omitempty"` // "pentest" or "bounty" (default: "pentest")
+	ScanMode       string   `json:"scan_mode"`         // "single" or "wildcard"
+	Model          string   `json:"model"`             // e.g. "openai/gpt-5.6"
+	APIKey         string   `json:"api_key"`           // provider API key
+	APIBase        string   `json:"api_base"`          // provider API base URL
+	DiscordWebhook string   `json:"discord_webhook"`   // Discord webhook URL
+	SeverityFilter []string `json:"severity_filter"`   // e.g. ["critical", "high"]
+	Name           string   `json:"name"`              // user-defined scan name
+	SaveOnly       bool     `json:"save_only"`         // if true, save scan config without starting
+	Phases         []int    `json:"phases"`            // selected methodology phases (empty = all)
 	// ExcludeSubdomains are operator patterns for subdomains to skip in a
 	// wildcard scan (same syntax as XALGORIX_WILDCARD_EXCLUDE), e.g.
 	// ["staging","dev-*","*.internal.example.com"]. Discovered hosts matching
@@ -590,6 +592,7 @@ type ScanRecord struct {
 	Name               string                  `json:"name,omitempty"`        // user-defined scan name
 	Target             string                  `json:"target"`
 	ParentTarget       string                  `json:"parent_target,omitempty"` // parent domain for subdomain scans (wildcard mode)
+	Profile            string                  `json:"profile,omitempty"`       // "pentest" or "bounty"
 	StartedAt          string                  `json:"started_at"`
 	FinishedAt         string                  `json:"finished_at,omitempty"`
 	Status             string                  `json:"status"`                // saved, running, finished, stopped
@@ -673,6 +676,7 @@ type QueueState struct {
 	Targets               []string `json:"targets"`
 	CurrentIdx            int      `json:"current_idx"`
 	Instruction           string   `json:"instruction"`
+	Profile               string   `json:"profile,omitempty"`
 	ScanMode              string   `json:"scan_mode"`
 	StartedAt             string   `json:"started_at"`
 	Active                bool     `json:"active"`
@@ -707,6 +711,7 @@ type ScanInstance struct {
 	Name                string                  `json:"name,omitempty"` // user-defined scan name
 	Targets             string                  `json:"targets"`
 	ParentTarget        string                  `json:"parent_target,omitempty"` // parent domain for subdomain scans
+	Profile             string                  `json:"profile,omitempty"`       // "pentest" or "bounty"
 	Status              string                  `json:"status"`                  // saved, running, paused, finished, stopped
 	StartedAt           string                  `json:"started_at"`
 	FinishedAt          string                  `json:"finished_at,omitempty"`
@@ -1643,7 +1648,8 @@ func (s *Server) scheduleGracefulRestart() bool {
 	return true
 }
 
-// scannerIdle reports whether it is safe to restart: no scan instance is// active (running/pending/paused/queued/starting) and no terminal tool is
+// scannerIdle reports whether it is safe to restart: no scan instance is
+// active (running/pending/paused/queued/starting) and no terminal tool is
 // currently leased. Completed/stopped/failed instances are historical and
 // do not block a restart.
 func (s *Server) scannerIdle() bool {
@@ -1819,6 +1825,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	normalizeScanRequestActivity(&req)
+	req.Profile = string(scanctx.NormalizeProfile(req.Profile))
 
 	// Reject up front when every requested target is a local/internal IP or
 	// the dashboard's own listener. runMultiScan filters these out anyway,
@@ -1901,6 +1908,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 			ID:             instanceID,
 			Name:           req.Name,
 			Targets:        strings.Join(req.Targets, ", "),
+			Profile:        req.Profile,
 			Status:         "saved",
 			StartedAt:      now,
 			ScanMode:       req.ScanMode,
@@ -1937,6 +1945,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 				ID:                       instanceID,
 				Name:                     req.Name,
 				Target:                   targetStr,
+				Profile:                  req.Profile,
 				Status:                   "saved",
 				StartedAt:                now,
 				ScanMode:                 req.ScanMode,
@@ -2309,6 +2318,12 @@ func (s *Server) handleFindingsSummary(w http.ResponseWriter, r *http.Request) {
 		"info":     0,
 	}
 
+	profFilter := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("profile")))
+	normalizedProf := ""
+	if profFilter != "" && profFilter != "all" {
+		normalizedProf = string(scanctx.NormalizeProfile(profFilter))
+	}
+
 	// Wrap the iteration in safe.Recover so a corrupt scan record cannot
 	// kill the handler. (defer + named recover keeps response writing in
 	// scope even when the walk panics.)
@@ -2316,6 +2331,9 @@ func (s *Server) handleFindingsSummary(w http.ResponseWriter, r *http.Request) {
 		defer safe.Recover("findings-summary", "")
 		seen := make(map[string]struct{})
 		for _, entry := range s.findAllScanSummaries() {
+			if normalizedProf != "" && string(scanctx.NormalizeProfile(entry.rec.Profile)) != normalizedProf {
+				continue
+			}
 			for _, v := range entry.rec.Vulns {
 				key := dedupFindingKey(entry.rec.Target, v)
 				if _, dup := seen[key]; dup {
@@ -2330,11 +2348,12 @@ func (s *Server) handleFindingsSummary(w http.ResponseWriter, r *http.Request) {
 
 	asOf := time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
 
-	// etag: sha256 over (marshaled totals || as_of). Truncating as_of to
+	// etag: sha256 over (marshaled totals || profile || as_of). Truncating as_of to
 	// seconds keeps the etag stable for sub-second polling windows.
 	totalsJSON, _ := json.Marshal(totals)
 	hash := sha256.New()
 	hash.Write(totalsJSON)
+	hash.Write([]byte(normalizedProf))
 	hash.Write([]byte(asOf))
 	etag := hex.EncodeToString(hash.Sum(nil))
 
@@ -2363,6 +2382,7 @@ type flatFinding struct {
 	ScanID        string `json:"scan_id"`
 	ScanTarget    string `json:"scan_target"`
 	ScanStartedAt string `json:"scan_started_at"`
+	ScanProfile   string `json:"scan_profile,omitempty"`
 }
 
 // severityRankValue mirrors the WebUI's severityRank so server-side ordering
@@ -2390,11 +2410,20 @@ func severityRankValue(severity string) int {
 // One server-side walk returns only the vuln fields the table needs.
 func (s *Server) handleFindingsList(w http.ResponseWriter, r *http.Request) {
 	deduped := make(map[string]flatFinding)
+	profFilter := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("profile")))
+	normalizedProf := ""
+	if profFilter != "" && profFilter != "all" {
+		normalizedProf = string(scanctx.NormalizeProfile(profFilter))
+	}
 
 	func() {
 		defer safe.Recover("findings-list", "")
 		for _, entry := range s.findAllScanSummaries() {
 			rec := entry.rec
+			recProf := string(scanctx.NormalizeProfile(rec.Profile))
+			if normalizedProf != "" && recProf != normalizedProf {
+				continue
+			}
 			for _, v := range rec.Vulns {
 				key := dedupFindingKey(rec.Target, v)
 				candidate := flatFinding{
@@ -2402,6 +2431,7 @@ func (s *Server) handleFindingsList(w http.ResponseWriter, r *http.Request) {
 					ScanID:        rec.ID,
 					ScanTarget:    rec.Target,
 					ScanStartedAt: rec.StartedAt,
+					ScanProfile:   recProf,
 				}
 				if existing, ok := deduped[key]; ok && existing.ScanStartedAt >= candidate.ScanStartedAt {
 					continue
@@ -2494,6 +2524,7 @@ func (s *Server) handleInstances(w http.ResponseWriter, r *http.Request) {
 			ID:                  inst.ID,
 			Name:                inst.Name,
 			Targets:             inst.Targets,
+			Profile:             string(scanctx.NormalizeProfile(inst.Profile)),
 			Status:              inst.Status,
 			StartedAt:           inst.StartedAt,
 			FinishedAt:          inst.FinishedAt,
@@ -2591,6 +2622,16 @@ func (s *Server) handleInstances(w http.ResponseWriter, r *http.Request) {
 		filtered := make([]*ScanInstance, 0, len(instances))
 		for _, inst := range instances {
 			if inst.ScanMode == mode {
+				filtered = append(filtered, inst)
+			}
+		}
+		instances = filtered
+	}
+	if prof := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("profile"))); prof != "" && prof != "all" {
+		normalizedProf := string(scanctx.NormalizeProfile(prof))
+		filtered := make([]*ScanInstance, 0, len(instances))
+		for _, inst := range instances {
+			if string(scanctx.NormalizeProfile(inst.Profile)) == normalizedProf {
 				filtered = append(filtered, inst)
 			}
 		}
@@ -3148,6 +3189,7 @@ type scanSession struct {
 	resetState          bool
 	instanceID          string               // parent instance ID for multi-instance tracking
 	parentCtx           context.Context      // parent target context; canceled by exact stop
+	profile             string               // "pentest" or "bounty"
 	scanMode            string               // single, wildcard, dast — persisted so dashboard shows correct mode
 	sctx                *scanctx.ScanContext // per-session isolated state
 	companyName         string               // report branding: company name
@@ -3616,6 +3658,7 @@ func (s *Server) handleQueueStatus(w http.ResponseWriter, r *http.Request) {
 			"current_idx":               state.CurrentIdx,
 			"remaining":                 len(state.Targets) - state.CurrentIdx,
 			"instruction":               state.Instruction,
+			"profile":                   string(scanctx.NormalizeProfile(state.Profile)),
 			"scan_mode":                 state.ScanMode,
 			"started_at":                state.StartedAt,
 			"paused":                    state.Paused,

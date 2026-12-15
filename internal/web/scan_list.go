@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/xalgord/xalgorix/v4/internal/scanctx"
 )
 
 // parsePageParams parses the `page` and `size` query parameters into a
@@ -34,6 +36,7 @@ type scanListItem struct {
 	Target           string `json:"target"`
 	StartedAt        string `json:"started_at"`
 	Status           string `json:"status"`
+	Profile          string `json:"profile,omitempty"`
 	ScanMode         string `json:"scan_mode,omitempty"`
 	VulnCount        int    `json:"vuln_count"`
 	TotalTokens      int    `json:"total_tokens"`
@@ -94,6 +97,7 @@ func (s *Server) cachedScanList() []scanListItem {
 			Target:           rec.Target,
 			StartedAt:        rec.StartedAt,
 			Status:           rec.Status,
+			Profile:          string(scanctx.NormalizeProfile(rec.Profile)),
 			ScanMode:         rec.ScanMode,
 			VulnCount:        len(rec.Vulns),
 			TotalTokens:      rec.TotalTokens,
@@ -141,6 +145,16 @@ func (s *Server) handleListScans(w http.ResponseWriter, r *http.Request) {
 		filtered := make([]scanListItem, 0, len(scans))
 		for _, sc := range scans {
 			if strings.ToLower(sc.Status) == st {
+				filtered = append(filtered, sc)
+			}
+		}
+		scans = filtered
+	}
+	if prof := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("profile"))); prof != "" && prof != "all" {
+		normalizedProf := string(scanctx.NormalizeProfile(prof))
+		filtered := make([]scanListItem, 0, len(scans))
+		for _, sc := range scans {
+			if string(scanctx.NormalizeProfile(sc.Profile)) == normalizedProf {
 				filtered = append(filtered, sc)
 			}
 		}

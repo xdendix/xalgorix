@@ -198,12 +198,13 @@ func (s *Server) executeScanSession(sess *scanSession) {
 	// 0. Create and activate a per-session ScanContext for isolation.
 	//    This must happen BEFORE any tool state is touched.
 	sctx := scanctx.New(sess.id, sess.scanDir)
+	sctx.SetProfile(sess.profile)
 	// Resume continuity: reload compact per-request token records persisted
 	// before a restart so attribution aggregates continue across restarts.
 	sctx.Tokens.LoadPersisted()
 	scanctx.Activate(sctx)
 	sess.sctx = sctx
-	log.Printf("[scanctx] Activated context %s for target %s (dir=%s)", sctx.ID, sess.target, sess.scanDir)
+	log.Printf("[scanctx] Activated context %s for target %s (profile=%s, dir=%s)", sctx.ID, sess.target, sctx.Profile(), sess.scanDir)
 
 	// Panic-safe persistence: register the child→parent reporting mapping so
 	// reporting.PromoteToParent runs incrementally on every report_vulnerability
@@ -298,6 +299,13 @@ func (s *Server) executeScanSession(sess *scanSession) {
 	// 4. Initialize scan record. Resume paths preserve previously persisted
 	// events, vulnerabilities, counters, and sub-scan progress.
 	sess.record = s.scanRecordForSession(sess)
+	if sess.record != nil {
+		if sess.profile == "" && sess.record.Profile != "" {
+			sess.profile = sess.record.Profile
+			sctx.SetProfile(sess.profile)
+		}
+		sess.record.Profile = string(sctx.Profile())
+	}
 	if err := prepareScanEventJournal(sess.scanDir, sess.record, sess.resetState); err != nil {
 		sess.abortReason = "checkpoint_write_failed"
 		log.Printf("[checkpoint] event journal unavailable: %v", err)
@@ -1114,6 +1122,9 @@ func formatResumeBriefing(rec *ScanRecord, contextID string) string {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("🔄 SCENARIO RESUME BRIEFING (Continued scan session from Iteration %d):\n", rec.Iterations))
 	sb.WriteString(fmt.Sprintf("Target: %s\n", rec.Target))
+	if rec.Profile != "" {
+		sb.WriteString(fmt.Sprintf("Engagement Profile: %s\n", rec.Profile))
+	}
 	if len(rec.Vulns) > 0 {
 		sb.WriteString(fmt.Sprintf("Confirmed Vulnerabilities Reported So Far (%d):\n", len(rec.Vulns)))
 		for _, v := range rec.Vulns {
@@ -1153,7 +1164,9 @@ func formatResumeBriefing(rec *ScanRecord, contextID string) string {
 	if len(lastEvents) > 0 {
 		sb.WriteString("\nRecent Execution Events Prior To Restart:\n")
 		for _, te := range lastEvents {
-			sb.WriteString(" • " + te + "\n")
+			sb.WriteString(" • ")
+			sb.WriteString(te)
+			sb.WriteByte('\n')
 		}
 	}
 

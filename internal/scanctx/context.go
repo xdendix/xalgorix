@@ -18,6 +18,26 @@ import (
 	"github.com/xalgord/xalgorix/v4/internal/safe"
 )
 
+// EngagementProfile defines whether a scan runs in full pentest mode or
+// targeted bug bounty mode.
+type EngagementProfile string
+
+const (
+	ProfilePentest EngagementProfile = "pentest"
+	ProfileBounty  EngagementProfile = "bounty"
+)
+
+// NormalizeProfile canonicalizes user-supplied profile values into a supported
+// EngagementProfile, defaulting to ProfilePentest when empty or unrecognized.
+func NormalizeProfile(raw string) EngagementProfile {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "bounty", "bug_bounty", "bug-bounty", "bugbounty":
+		return ProfileBounty
+	default:
+		return ProfilePentest
+	}
+}
+
 // RequestRatePolicy is the per-scan outbound request budget. MaxRPS is kept as
 // a float so operator settings like 2.5 rps can be represented, while command
 // adapters can derive conservative integer flags from it.
@@ -102,6 +122,8 @@ type ScanContext struct {
 	Ctx    context.Context
 	Cancel context.CancelFunc
 
+	profileMu         sync.RWMutex
+	profile           EngagementProfile
 	policyMu          sync.RWMutex
 	requestRatePolicy RequestRatePolicy
 	targetsMu         sync.RWMutex
@@ -130,7 +152,37 @@ func New(id, scanDir string) *ScanContext {
 		ToolOutputs: NewToolArchive(scanDir),
 		Ctx:         ctx,
 		Cancel:      cancel,
+		profile:     ProfilePentest,
 	}
+}
+
+// SetProfile updates the scan's engagement profile ("pentest" or "bounty").
+func (sc *ScanContext) SetProfile(raw string) {
+	if sc == nil {
+		return
+	}
+	normalized := NormalizeProfile(raw)
+	sc.profileMu.Lock()
+	sc.profile = normalized
+	sc.profileMu.Unlock()
+}
+
+// Profile returns the scan's active engagement profile, defaulting to ProfilePentest.
+func (sc *ScanContext) Profile() EngagementProfile {
+	if sc == nil {
+		return ProfilePentest
+	}
+	sc.profileMu.RLock()
+	defer sc.profileMu.RUnlock()
+	if sc.profile == "" {
+		return ProfilePentest
+	}
+	return sc.profile
+}
+
+// IsBounty reports whether the scan is configured for bug bounty mode.
+func (sc *ScanContext) IsBounty() bool {
+	return sc.Profile() == ProfileBounty
 }
 
 // Close tears down all resources owned by this scan context.

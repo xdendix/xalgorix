@@ -1493,6 +1493,7 @@ func (s *Server) rebuildInstancesFromDisk() {
 			Name:               entry.rec.Name,
 			Targets:            entry.rec.Target,
 			ParentTarget:       entry.rec.ParentTarget,
+			Profile:			entry.rec.Profile,
 			Status:             entry.rec.Status,
 			StartedAt:          entry.rec.StartedAt,
 			FinishedAt:         entry.rec.FinishedAt,
