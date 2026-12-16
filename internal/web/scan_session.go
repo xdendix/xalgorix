@@ -14,6 +14,7 @@ import (
 	"github.com/xalgord/xalgorix/v4/internal/agent"
 	"github.com/xalgord/xalgorix/v4/internal/llm"
 	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xalgord/xalgorix/v4/internal/scanheaders"
 	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
 	"github.com/xalgord/xalgorix/v4/internal/tools/notes"
 	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
@@ -199,6 +200,9 @@ func (s *Server) executeScanSession(sess *scanSession) {
 	//    This must happen BEFORE any tool state is touched.
 	sctx := scanctx.New(sess.id, sess.scanDir)
 	sctx.SetProfile(sess.profile)
+	if parsedHeaders := scanheaders.Parse(sess.scanHeaders); len(parsedHeaders) > 0 {
+		sctx.SetScanHeaders(parsedHeaders)
+	}
 	// Resume continuity: reload compact per-request token records persisted
 	// before a restart so attribution aggregates continue across restarts.
 	sctx.Tokens.LoadPersisted()

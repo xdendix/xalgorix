@@ -128,6 +128,7 @@ export interface ScanRecord extends AssessmentOutcome {
   finished_at?: string;
   status: string;
   stop_reason?: string;
+  scan_headers?: string;
   scan_mode?: string;
   instruction?: string;
   severity_filter?: string[];
@@ -291,6 +292,7 @@ export interface ScanRequest {
   scan_context?: string;
   // Authenticated-session material applied automatically to http_request
   // ("Cookie: …; Authorization: Bearer …"). Enables post-login testing.
+  scan_headers?: string;
   target_auth?: string;
   // A SECOND account's auth (same format), surfaced to the agent to prove
   // horizontal access-control flaws (IDOR/BOLA). Not auto-applied.
@@ -566,6 +568,7 @@ export interface ScanSchedule {
   targets: string[];
   instruction?: string;
   profile?: ScanProfile;
+  scan_headers?: string;
   scan_mode: string;
   severity_filter?: string[];
   phases?: number[];

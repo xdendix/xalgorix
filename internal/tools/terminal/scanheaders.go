@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/xalgord/xalgorix/v4/internal/config"
+	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xalgord/xalgorix/v4/internal/scanheaders"
 )
 
 // scanHeaderTool describes how one HTTP command-line tool takes a custom
@@ -49,7 +51,20 @@ var scanHeaderTools = []scanHeaderTool{
 // header already present on a stage is never duplicated. Returns command
 // unchanged when no scan headers are configured or no matching tool is invoked.
 func InjectScanHeadersIntoCommand(command string) string {
-	return injectScanHeaders(command, config.Get().ScanHeaders)
+	return InjectScanHeadersIntoCommandForContext("", command)
+}
+
+// InjectScanHeadersIntoCommandForContext merges per-scan custom headers from
+// ScanContext (higher priority) with global config ScanHeaders and appends
+// them to every httpx, nuclei, curl, and wget invocation in command.
+func InjectScanHeadersIntoCommandForContext(contextID, command string) string {
+	var perScan []string
+	if contextID != "" {
+		if sc := scanctx.Get(contextID); sc != nil {
+			perScan = sc.ScanHeaders()
+		}
+	}
+	return injectScanHeaders(command, scanheaders.Merge(perScan, config.Get().ScanHeaders))
 }
 
 // injectScanHeaders is the pure core of InjectScanHeadersIntoCommand, taking

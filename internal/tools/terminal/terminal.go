@@ -1259,13 +1259,6 @@ func executeCommandForRegistry(reg *tools.Registry, args map[string]string) (too
 	return executeCommandWithContextID(reg.GetScanContextID(), args)
 }
 
-// executeCommand is the backward-compatible version using scanctx.Default().
-//
-//lint:ignore U1000 kept as a package-level compatibility wrapper for callers in this package.
-func executeCommand(args map[string]string) (tools.Result, error) {
-	return executeCommandWithContextID(scanctx.Default().ID, args)
-}
-
 func executeCommandWithContextID(contextID string, args map[string]string) (tools.Result, error) {
 	command := args["command"]
 	if command == "" {
@@ -1362,11 +1355,6 @@ func ensureVenv() {
 // routed through the correct per-session store instead of the global default.
 func runShellWithContext(contextID string, command string) (string, int) {
 	return runShellInternal(contextID, command)
-}
-
-//lint:ignore U1000 kept as a package-level compatibility wrapper for callers in this package.
-func runShell(command string) (string, int) {
-	return runShellInternal(scanctx.Default().ID, command)
 }
 
 func commandWaitContext(contextID string) context.Context {
@@ -1619,7 +1607,7 @@ func runShellInternal(contextID string, command string) (string, int) {
 	// in). Coverage-neutral: the request itself is unchanged and slow-but-real
 	// responses are untouched. Applied silently — it is a transparent default.
 	cleanCmd = CapHTTPRequestTimeout(cleanCmd)
-	cleanCmd = InjectScanHeadersIntoCommand(cleanCmd)
+	cleanCmd = InjectScanHeadersIntoCommandForContext(contextID, cleanCmd)
 
 	cfg := config.Get()
 	workDir := effectiveWorkDirForContext(contextID, cfg)

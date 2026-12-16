@@ -143,6 +143,7 @@ export default function SchedulesPage() {
   const [timezone, setTimezone] = useState(detectTimeZone);
   const [targetsText, setTargetsText] = useState("");
   const [profile, setProfile] = useState<ScanProfile>("pentest");
+  const [scanHeaders, setScanHeaders] = useState("");
   const [scanMode, setScanMode] = useState("single");
   const [reconMode, setReconMode] = useState<ActivityMode>("active");
   const [scanIntensity, setScanIntensity] = useState<ActivityMode>("active");
@@ -206,6 +207,7 @@ export default function SchedulesPage() {
     setTimezone(detectTimeZone());
     setTargetsText("");
     setProfile("pentest");
+    setScanHeaders("");
     setScanMode("single");
     setReconMode("active");
     setScanIntensity("active");
@@ -231,6 +233,7 @@ export default function SchedulesPage() {
     setTimezone(sch.timezone || detectTimeZone());
     setTargetsText(sch.targets.join("\n"));
     setProfile(sch.profile === "bounty" ? "bounty" : "pentest");
+    setScanHeaders(sch.scan_headers || "");
     setScanMode(sch.scan_mode || "single");
     const nextScanIntensity = sch.scan_intensity || "active";
     setScanIntensity(nextScanIntensity);
@@ -334,6 +337,7 @@ export default function SchedulesPage() {
       timezone: runAt ? timezone : undefined,
       targets,
       profile,
+      scan_headers: scanHeaders.trim() || undefined,
       scan_mode: scanMode,
       recon_mode: reconMode,
       scan_intensity: scanIntensity,
@@ -691,6 +695,22 @@ export default function SchedulesPage() {
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="sch-scan-headers">
+                Custom HTTP headers (optional)
+              </Label>
+              <Input
+                id="sch-scan-headers"
+                value={scanHeaders}
+                onChange={(e) => setScanHeaders(e.target.value)}
+                placeholder="X-Bug-Bounty: your-handle; X-Scan-ID: 1"
+                className="mono text-xs"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                One <span className="mono">Header: value</span> or semicolon-separated; injected into outbound scan requests.
+              </p>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">

@@ -1,6 +1,11 @@
 package terminal
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+)
 
 func TestInjectScanHeaders(t *testing.T) {
 	one := []string{"X-Bug-Bounty: ulises2k"}
@@ -152,5 +157,20 @@ func TestInjectScanHeaders(t *testing.T) {
 				t.Fatalf("injectScanHeaders(%q) =\n  %q\nwant\n  %q", tc.cmd, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestInjectScanHeadersIntoCommandForContext(t *testing.T) {
+	sc := scanctx.New("ctx-bounty-headers", "")
+	sc.SetScanHeaders([]string{"X-Bug-Bounty-HackerOne: dendi"})
+	scanctx.Activate(sc)
+	t.Cleanup(func() { scanctx.Deactivate(sc.ID) })
+
+	got := InjectScanHeadersIntoCommandForContext(sc.ID, "curl -sk https://target.example.com/api")
+	if !strings.Contains(got, "-H 'X-Bug-Bounty-HackerOne: dendi'") {
+		t.Fatalf("expected per-scan header in command, got: %s", got)
+	}
+	if strings.Contains(strings.ToLower(got), "xalgorix") {
+		t.Fatalf("unexpected xalgorix branding in command: %s", got)
 	}
 }

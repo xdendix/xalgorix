@@ -18,7 +18,7 @@ func (a *Agent) normalizeTerminalCommand(command string) (normalized, note strin
 	normalized, flagNote := terminal.NormalizeToolFlags(command)
 	normalized, rateNote := terminal.NormalizeCommandForRequestRatePolicy(contextID, normalized)
 	note = flagNote + rateNote
-	normalized = terminal.InjectScanHeadersIntoCommand(normalized)
+	normalized = terminal.InjectScanHeadersIntoCommandForContext(contextID, normalized)
 	normalized = terminal.CapDirbusterRuntime(normalized)
 	return normalized, note
 }

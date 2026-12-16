@@ -126,6 +126,7 @@ func (s *Server) handleScheduleDetail(w http.ResponseWriter, r *http.Request) {
 			Targets:        sch.Targets,
 			Instruction:    sch.Instruction,
 			Profile:        sch.Profile,
+			ScanHeaders:    sch.ScanHeaders,
 			ScanMode:       sch.ScanMode,
 			SeverityFilter: sch.SeverityFilter,
 			Phases:         sch.Phases,
@@ -202,6 +203,7 @@ func (s *Server) handleScheduleDetail(w http.ResponseWriter, r *http.Request) {
 		sch.Targets = req.Targets
 		sch.Instruction = req.Instruction
 		sch.Profile = req.Profile
+		sch.ScanHeaders = req.ScanHeaders
 		sch.ScanMode = req.ScanMode
 		sch.SeverityFilter = req.SeverityFilter
 		sch.Phases = req.Phases

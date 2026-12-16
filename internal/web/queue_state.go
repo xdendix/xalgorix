@@ -42,6 +42,7 @@ func (s *Server) saveQueueStateDurable(idx int, req ScanRequest, progress ...que
 		CurrentIdx:     idx,
 		Instruction:    req.Instruction,
 		Profile:        profile,
+		ScanHeaders:    req.ScanHeaders,
 		ScanMode:       req.ScanMode,
 		StartedAt:      time.Now().Format(time.RFC3339),
 		Active:         true,
@@ -343,6 +344,7 @@ func scanRequestFromQueueState(state *QueueState, sourcePath string) ScanRequest
 		Targets:              append([]string(nil), state.Targets[currentIdx:]...),
 		Instruction:          state.Instruction,
 		Profile:              state.Profile,
+		ScanHeaders:          state.ScanHeaders,
 		ScanMode:             state.ScanMode,
 		IsResume:             true,
 		ResumeQueueStatePath: sourcePath,
@@ -407,6 +409,9 @@ func fillResumeRequestDefaults(req *ScanRequest, defaults ScanRequest) {
 	if req.Profile == "" {
 		req.Profile = defaults.Profile
 	}
+	if req.ScanHeaders == "" {
+		req.ScanHeaders = defaults.ScanHeaders
+	}
 	if req.ScanMode == "" {
 		req.ScanMode = defaults.ScanMode
 	}
@@ -451,6 +456,7 @@ func (s *Server) scanRequestForPausedInstance(instanceID string, inst *ScanInsta
 		Targets:        splitInstanceTargets(inst.Targets),
 		Instruction:    inst.Instruction,
 		Profile:        inst.Profile,
+		ScanHeaders:    inst.ScanHeaders,
 		ScanMode:       inst.ScanMode,
 		SeverityFilter: append([]string(nil), inst.SeverityFilter...),
 		DiscordWebhook: inst.DiscordWebhook,

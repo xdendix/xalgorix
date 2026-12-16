@@ -18,9 +18,23 @@ import (
 
 	"github.com/xalgord/xalgorix/v4/internal/config"
 	"github.com/xalgord/xalgorix/v4/internal/proxy"
+	"github.com/xalgord/xalgorix/v4/internal/scanctx"
 	"github.com/xalgord/xalgorix/v4/internal/scanheaders"
 	"github.com/xalgord/xalgorix/v4/internal/tools"
 )
+
+// effectiveScanHeaders merges per-scan custom headers (higher priority) with
+// global operator scan headers so Bug Bounty identification headers are sent
+// on every request without leaking across concurrent scans.
+func effectiveScanHeaders(contextID string) []string {
+	var perScan []string
+	if contextID != "" {
+		if sc := scanctx.Get(contextID); sc != nil {
+			perScan = sc.ScanHeaders()
+		}
+	}
+	return scanheaders.Merge(perScan, config.Get().ScanHeaders)
+}
 
 const maxBodyBytes = 50 * 1024      // default cap — keeps the context window manageable
 const maxBodyBytesHard = 512 * 1024 // hard ceiling when a caller raises max_bytes (e.g. to read JS bundles)
@@ -66,7 +80,7 @@ func ProbeTarget(ctx context.Context, contextID, targetURL string, dialGuard too
 	for name, val := range getSessionAuth(contextID) {
 		req.Header.Set(name, val)
 	}
-	scanheaders.Apply(req.Header, config.Get().ScanHeaders)
+	scanheaders.Apply(req.Header, effectiveScanHeaders(contextID))
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 	client, err := buildClient(5, false, config.Get().TLSSkipVerify, dialGuard)
 	if err != nil {
@@ -190,7 +204,7 @@ func executeWithContext(contextID string, guard tools.RequestGuard, dialGuard to
 	// Apply operator-configured scan/attribution headers (XALGORIX_SCAN_HEADERS
 	// / -H). Like session auth, they identify authorized scan traffic and are
 	// never allowed to override a header the caller set explicitly.
-	scanheaders.Apply(req.Header, config.Get().ScanHeaders)
+	scanheaders.Apply(req.Header, effectiveScanHeaders(contextID))
 
 	// Blank overrides: DELETE the header so the request is sent with no such
 	// credential at all. Middleware/apps can treat an empty Authorization or

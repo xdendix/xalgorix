@@ -38,9 +38,22 @@ var curlBareMethodRE = regexp.MustCompile(`^[A-Z][A-Z0-9_-]*$`)
 
 // ensureCurlPoC fills args["poc_script_code"] with a replayable curl command
 // for an HTTP(S) finding's affected endpoint when it does not already contain
-// one. It is a no-op for non-HTTP findings.
-func ensureCurlPoC(args map[string]string, target, endpoint string) {
+// one, and attaches any configured custom scan headers (e.g. Bug Bounty
+// identification headers) so the PoC complies with program rules.
+func ensureCurlPoC(args map[string]string, target, endpoint string, scanHeaders ...[]string) {
+	var headers []string
+	for _, group := range scanHeaders {
+		for _, h := range group {
+			if h = strings.TrimSpace(h); h != "" {
+				headers = append(headers, h)
+			}
+		}
+	}
+
 	if curlPresentRE.MatchString(args["poc_script_code"]) {
+		if len(headers) > 0 {
+			args["poc_script_code"] = appendHeadersToExistingCurl(args["poc_script_code"], headers)
+		}
 		return
 	}
 	reqURL, ok := affectedRequestURL(endpoint, target)
@@ -63,6 +76,9 @@ func ensureCurlPoC(args map[string]string, target, endpoint string) {
 			curl += " -X " + curlShellQuote(method)
 		}
 	}
+	for _, h := range headers {
+		curl += " -H " + curlShellQuote(h)
+	}
 	curl += " " + curlShellQuote(reqURL)
 	if method != "" && method != "GET" && method != "HEAD" {
 		curl += " --data '<body — see exploitation proof>'"
@@ -73,6 +89,36 @@ func ensureCurlPoC(args map[string]string, target, endpoint string) {
 		block += "\n\n" + existing
 	}
 	args["poc_script_code"] = block
+}
+
+// appendHeadersToExistingCurl ensures an agent-written curl PoC includes any
+// missing custom scan headers on its first curl line without duplicating headers
+// that are already present.
+func appendHeadersToExistingCurl(poc string, headers []string) string {
+	lower := strings.ToLower(poc)
+	var flags []string
+	for _, h := range headers {
+		idx := strings.IndexByte(h, ':')
+		if idx <= 0 {
+			continue
+		}
+		namePrefix := strings.ToLower(strings.TrimSpace(h[:idx])) + ":"
+		if strings.Contains(lower, namePrefix) {
+			continue
+		}
+		flags = append(flags, "-H "+curlShellQuote(h))
+	}
+	if len(flags) == 0 {
+		return poc
+	}
+	lines := strings.Split(poc, "\n")
+	for i, line := range lines {
+		if curlPresentRE.MatchString(line) {
+			lines[i] = strings.TrimRight(line, " \t") + " " + strings.Join(flags, " ")
+			break
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // affectedRequestURL resolves the finding's affected request URL from the

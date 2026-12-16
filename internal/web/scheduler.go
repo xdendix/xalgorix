@@ -41,6 +41,7 @@ type ScanSchedule struct {
 	Targets        []string  `json:"targets"`
 	Instruction    string    `json:"instruction,omitempty"`
 	Profile        string    `json:"profile,omitempty"`
+	ScanHeaders    string    `json:"scan_headers,omitempty"`
 	ScanMode       string    `json:"scan_mode"`
 	SeverityFilter []string  `json:"severity_filter,omitempty"`
 	Phases         []int     `json:"phases,omitempty"`
@@ -336,6 +337,7 @@ func (s *Server) checkAndRunSchedules() {
 					Targets:        sch.Targets,
 					Instruction:    sch.Instruction,
 					Profile:        sch.Profile,
+					ScanHeaders:    sch.ScanHeaders,
 					ScanMode:       sch.ScanMode,
 					SeverityFilter: sch.SeverityFilter,
 					Phases:         sch.Phases,

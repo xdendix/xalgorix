@@ -126,6 +126,7 @@ export default function NewScanPage() {
   const [contextPath, setContextPath] = useState("");
   const [contextInfo, setContextInfo] = useState<string>("");
   const [contextUploading, setContextUploading] = useState(false);
+  const [scanHeaders, setScanHeaders] = useState("");
   const [targetAuth, setTargetAuth] = useState("");
   const [targetAuthB, setTargetAuthB] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -242,6 +243,7 @@ export default function NewScanPage() {
         targets,
         name: name.trim() || undefined,
         profile,
+        scan_headers: scanHeaders.trim() || undefined,
         scan_mode: scanMode,
         instruction: instruction.trim() || undefined,
         phases: selectedPhases.length ? selectedPhases : undefined,
@@ -380,6 +382,31 @@ export default function NewScanPage() {
                   </button>
                 );
               })}
+            </div>
+
+            <div className="mt-4 space-y-2 border-t border-border/60 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="scanHeaders" className="text-xs font-medium">
+                  Custom HTTP headers (optional)
+                </Label>
+                <span className="text-[11px] text-muted-foreground">
+                  Applied to HTTP client, httpx, nuclei, curl &amp; wget
+                </span>
+              </div>
+              <Textarea
+                id="scanHeaders"
+                placeholder={"X-Bug-Bounty: your-handle\nX-HackerOne-Research: your-handle"}
+                value={scanHeaders}
+                onChange={(e) => setScanHeaders(e.target.value)}
+                rows={2}
+                className="mono text-xs"
+              />
+              <p className="text-[11px] text-muted-foreground text-pretty">
+                Program attribution or WAF allowlist headers for this scan. One{" "}
+                <span className="mono">Header: value</span> per line or
+                semicolon-separated; merged ahead of global{" "}
+                <span className="mono">XALGORIX_SCAN_HEADERS</span>.
+              </p>
             </div>
           </CardContent>
         </Card>

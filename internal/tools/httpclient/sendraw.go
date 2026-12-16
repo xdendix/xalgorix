@@ -26,6 +26,7 @@ const defaultBrowserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 // applied so replays remain identifiable as authorized scan traffic, and the
 // upstream proxy + TLS config are honored via the shared buildClient.
 type RawRequest struct {
+	ContextID       string
 	Method          string
 	URL             string
 	Headers         map[string]string
@@ -95,7 +96,7 @@ func SendRaw(req RawRequest) (*RawResponse, error) {
 		}
 		httpReq.Header.Set(k, v)
 	}
-	scanheaders.Apply(httpReq.Header, config.Get().ScanHeaders)
+	scanheaders.Apply(httpReq.Header, effectiveScanHeaders(req.ContextID))
 	if httpReq.Header.Get("User-Agent") == "" {
 		httpReq.Header.Set("User-Agent", defaultBrowserUA)
 	}

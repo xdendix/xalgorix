@@ -134,3 +134,31 @@ func TestEnsureCurlPoC_QuotesUnsafeMethod(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureCurlPoCIncludesCustomScanHeaders(t *testing.T) {
+	args := map[string]string{"method": "GET"}
+	headers := []string{"X-Bug-Bounty-HackerOne: dendi", "X-Researcher: security@wearehackerone.com"}
+	ensureCurlPoC(args, "https://target.example.com", "/api/v1/profile", headers)
+	got := args["poc_script_code"]
+	if !strings.Contains(got, "-H 'X-Bug-Bounty-HackerOne: dendi'") {
+		t.Fatalf("missing custom header in generated PoC: %s", got)
+	}
+	if !strings.Contains(got, "-H 'X-Researcher: security@wearehackerone.com'") {
+		t.Fatalf("missing second custom header in generated PoC: %s", got)
+	}
+	if strings.Contains(strings.ToLower(got), "xalgorix") {
+		t.Fatalf("unexpected xalgorix branding in PoC: %s", got)
+	}
+}
+
+func TestEnsureCurlPoCAppendsMissingHeadersToExistingCurl(t *testing.T) {
+	args := map[string]string{
+		"poc_script_code": "curl -sk -X POST 'https://target.example.com/login' -d 'user=admin'",
+	}
+	headers := []string{"X-Bug-Bounty-HackerOne: dendi"}
+	ensureCurlPoC(args, "https://target.example.com", "/login", headers)
+	got := args["poc_script_code"]
+	if !strings.Contains(got, "-H 'X-Bug-Bounty-HackerOne: dendi'") {
+		t.Fatalf("existing curl was not updated with custom header: %s", got)
+	}
+}

@@ -368,6 +368,7 @@ func rerunRequestFromInstance(inst *ScanInstance, machineCaller bool) ScanReques
 		Targets:             strings.Split(inst.Targets, ", "),
 		Instruction:         inst.Instruction,
 		Profile:             inst.Profile,
+		ScanHeaders:         inst.ScanHeaders,
 		ScanMode:            inst.ScanMode,
 		SeverityFilter:      inst.SeverityFilter,
 		DiscordWebhook:      inst.DiscordWebhook,
@@ -406,6 +407,7 @@ type ScanRequest struct {
 	Targets        []string `json:"targets"`
 	Instruction    string   `json:"instruction"`
 	Profile        string   `json:"profile,omitempty"` // "pentest" or "bounty" (default: "pentest")
+	ScanHeaders    string   `json:"scan_headers,omitempty"` // optional custom HTTP headers ("Name: value" per line or ';'-separated)
 	ScanMode       string   `json:"scan_mode"`         // "single" or "wildcard"
 	Model          string   `json:"model"`             // e.g. "openai/gpt-5.6"
 	APIKey         string   `json:"api_key"`           // provider API key
@@ -677,6 +679,7 @@ type QueueState struct {
 	CurrentIdx            int      `json:"current_idx"`
 	Instruction           string   `json:"instruction"`
 	Profile               string   `json:"profile,omitempty"`
+	ScanHeaders           string   `json:"scan_headers,omitempty"`
 	ScanMode              string   `json:"scan_mode"`
 	StartedAt             string   `json:"started_at"`
 	Active                bool     `json:"active"`
@@ -712,6 +715,7 @@ type ScanInstance struct {
 	Targets             string                  `json:"targets"`
 	ParentTarget        string                  `json:"parent_target,omitempty"` // parent domain for subdomain scans
 	Profile             string                  `json:"profile,omitempty"`       // "pentest" or "bounty"
+	ScanHeaders         string                  `json:"scan_headers,omitempty"`  // per-scan custom HTTP headers
 	Status              string                  `json:"status"`                  // saved, running, paused, finished, stopped
 	StartedAt           string                  `json:"started_at"`
 	FinishedAt          string                  `json:"finished_at,omitempty"`
@@ -1909,6 +1913,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 			Name:           req.Name,
 			Targets:        strings.Join(req.Targets, ", "),
 			Profile:        req.Profile,
+			ScanHeaders:    req.ScanHeaders,
 			Status:         "saved",
 			StartedAt:      now,
 			ScanMode:       req.ScanMode,
@@ -3190,6 +3195,7 @@ type scanSession struct {
 	instanceID          string               // parent instance ID for multi-instance tracking
 	parentCtx           context.Context      // parent target context; canceled by exact stop
 	profile             string               // "pentest" or "bounty"
+	scanHeaders         string               // per-scan custom HTTP headers (see ScanRequest.ScanHeaders)
 	scanMode            string               // single, wildcard, dast — persisted so dashboard shows correct mode
 	sctx                *scanctx.ScanContext // per-session isolated state
 	companyName         string               // report branding: company name

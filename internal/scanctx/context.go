@@ -128,6 +128,8 @@ type ScanContext struct {
 	requestRatePolicy RequestRatePolicy
 	targetsMu         sync.RWMutex
 	targets           []string
+	headersMu         sync.RWMutex
+	scanHeaders       []string
 }
 
 // New creates a fresh ScanContext for an isolated scan session.
@@ -292,6 +294,33 @@ func (sc *ScanContext) Targets() []string {
 	sc.targetsMu.RLock()
 	defer sc.targetsMu.RUnlock()
 	return append([]string(nil), sc.targets...)
+}
+
+// SetScanHeaders stores normalized per-scan custom HTTP headers ("Name: value")
+// supplied manually for the engagement (for example a Bug Bounty program header).
+func (sc *ScanContext) SetScanHeaders(headers []string) {
+	if sc == nil {
+		return
+	}
+	clean := make([]string, 0, len(headers))
+	for _, h := range headers {
+		if h = strings.TrimSpace(h); h != "" {
+			clean = append(clean, h)
+		}
+	}
+	sc.headersMu.Lock()
+	sc.scanHeaders = clean
+	sc.headersMu.Unlock()
+}
+
+// ScanHeaders returns a defensive copy of the per-scan custom HTTP headers.
+func (sc *ScanContext) ScanHeaders() []string {
+	if sc == nil {
+		return nil
+	}
+	sc.headersMu.RLock()
+	defer sc.headersMu.RUnlock()
+	return append([]string(nil), sc.scanHeaders...)
 }
 
 // ──────────────────────────────────────────────────────────

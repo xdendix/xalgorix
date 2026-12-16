@@ -592,6 +592,9 @@ func (a *Agent) operatorTargets() []string {
 // sendRaw is httpclient.SendRaw with the agent's dial guard, for the probe and
 // verify tools that check a host by name before sending to it.
 func (a *Agent) sendRaw(req httpclient.RawRequest) (*httpclient.RawResponse, error) {
+	if req.ContextID == "" && a.scanCtx != nil {
+		req.ContextID = a.scanCtx.ID
+	}
 	req.DialGuard = a.checkDialAddr
 	return httpclient.SendRaw(req)
 }

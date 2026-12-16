@@ -14,7 +14,9 @@ import (
 	"time"
 
 	oobsrv "github.com/xalgord/xalgorix/v4/internal/oob"
+	"github.com/xalgord/xalgorix/v4/internal/config"
 	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xalgord/xalgorix/v4/internal/scanheaders"
 	"github.com/xalgord/xalgorix/v4/internal/tools"
 )
 
@@ -888,7 +890,14 @@ If you cannot exploit it, downgrade severity to 'info' and report as information
 
 	// Guarantee a replayable curl command in the PoC for any HTTP(S) finding
 	// that doesn't already have one, built from the reported method + endpoint.
-	ensureCurlPoC(args, target, endpoint)
+	var perScanHeaders []string
+	if contextID != "" {
+		if sc := scanctx.Get(contextID); sc != nil {
+			perScanHeaders = sc.ScanHeaders()
+		}
+	}
+	mergedHeaders := scanheaders.Merge(perScanHeaders, config.Get().ScanHeaders)
+	ensureCurlPoC(args, target, endpoint, mergedHeaders)
 
 	vuln := Vulnerability{
 		Title:              title,
