@@ -74,3 +74,7 @@ webui/.turbo/
 .kiro/
 node_modules
 research/
+
+# Python
+__pycache__/
+*.py[cod]

@@ -449,7 +449,7 @@ func (s *Server) sendDiscordWithFileTo(webhook string, color int, title, descrip
 	// Add payload JSON
 	embedPayload := map[string]any{
 		"username":   "Xalgorix",
-		"avatar_url": "https://raw.githubusercontent.com/xalgord/xalgord/main/assets/logo.png",
+		"avatar_url": "https://raw.githubusercontent.com/xdendix/xalgorix/main/assets/logo.png",
 		"embeds": []map[string]any{
 			{
 				"title":       title,
@@ -512,7 +512,7 @@ func (s *Server) sendSimpleEmbedTo(webhook string, color int, title, description
 	}
 	payload := map[string]any{
 		"username":   "Xalgorix",
-		"avatar_url": "https://raw.githubusercontent.com/xalgord/xalgord/main/assets/logo.png",
+		"avatar_url": "https://raw.githubusercontent.com/xdendix/xalgorix/main/assets/logo.png",
 		"embeds": []map[string]any{
 			{
 				"title":       title,

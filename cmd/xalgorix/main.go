@@ -139,7 +139,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "❌ Failed to fetch latest version from GitHub\n")
 			fmt.Fprintf(os.Stderr, "   This is usually caused by GitHub API rate limiting (60 req/hour for unauthenticated users).\n")
 			fmt.Fprintf(os.Stderr, "   Try again in a few minutes, or update manually:\n")
-			fmt.Fprintf(os.Stderr, "   wget -O $(which xalgorix) https://github.com/xalgorix/xalgorix/releases/latest/download/xalgorix-linux-amd64\n")
+			fmt.Fprintf(os.Stderr, "   wget -O $(which xalgorix) https://github.com/%s/releases/latest/download/xalgorix-linux-amd64\n", updateRepo)
 			os.Exit(1)
 		}
 
@@ -849,6 +849,8 @@ func handleUninstall() {
 // autoUpdateInterval is how often a CLI invocation may hit the GitHub API.
 // Without a TTL every `xalgorix --target ...` invocation blocks for up to
 // 15s waiting on GitHub — annoying for users and rate-limit-prone.
+const updateRepo = "xdendix/xalgorix"
+
 const autoUpdateInterval = 6 * time.Hour
 
 // autoUpdateCheckPath returns the timestamp marker for the last successful
@@ -1011,7 +1013,7 @@ func execRestart(path string, argv, env []string) error {
 func fetchLatestRelease() (version string, downloadURL string) {
 	client := &http.Client{Timeout: 15 * time.Second}
 
-	req, err := http.NewRequest("GET", "https://api.github.com/repos/xalgorix/xalgorix/releases/latest", nil)
+	req, err := http.NewRequest("GET", "https://api.github.com/repos/"+updateRepo+"/releases/latest", nil)
 	if err != nil {
 		return "", ""
 	}
@@ -1063,7 +1065,7 @@ func fetchLatestRelease() (version string, downloadURL string) {
 
 // fetchLatestTag uses the git tags API as a fallback when releases API is rate-limited.
 func fetchLatestTag(client *http.Client) (string, string) {
-	req, err := http.NewRequest("GET", "https://api.github.com/repos/xalgorix/xalgorix/tags?per_page=1", nil)
+	req, err := http.NewRequest("GET", "https://api.github.com/repos/"+updateRepo+"/tags?per_page=1", nil)
 	if err != nil {
 		return "", ""
 	}
@@ -1092,7 +1094,7 @@ func fetchLatestTag(client *http.Client) (string, string) {
 	}
 
 	wantName := fmt.Sprintf("xalgorix-%s-%s", runtime.GOOS, runtime.GOARCH)
-	downloadURL := fmt.Sprintf("https://github.com/xalgorix/xalgorix/releases/download/v%s/%s", ver, wantName)
+	downloadURL := fmt.Sprintf("https://github.com/%s/releases/download/v%s/%s", updateRepo, ver, wantName)
 	return ver, downloadURL
 }
 
