@@ -341,7 +341,7 @@ func hasCommandFlag(command, flag string) bool {
 var rateExemptDiscoveryTools = []string{
 	"httpx", "dnsx", "subfinder", "assetfinder", "findomain", "amass",
 	"puredns", "massdns", "shuffledns", "alterx", "chaos", "gau", "gauplus",
-	"waybackurls", "github-subdomains", "dnsgen", "cero",
+	"waybackurls", "urlfinder", "github-subdomains", "dnsgen", "cero",
 }
 
 func rewriteCommandSegmentForRequestRatePolicy(segment string, policy scanctx.RequestRatePolicy) string {
@@ -423,6 +423,29 @@ func rewriteCommandSegmentForRequestRatePolicy(segment string, policy scanctx.Re
 		// is matched case-sensitively because arjun's -T is the HTTP timeout.
 		rewritten = setFlagValue(rewritten, []string{"--rate-limit"}, rate)
 		rewritten = capExactFlagValue(rewritten, "-t", rate)
+	}
+	if hasToolCommand(rewritten, "dalfox") {
+		dArgs := argsAfterTool(rewritten, "dalfox")
+		if !isInfoOnlyInvocation(dArgs) && !isNonHTTPDalfoxSubcommand(dArgs) {
+			// dalfox 3.x exposes a global outbound -r/--rate-limit shared across workers.
+			rewritten = capFlagValue(rewritten, []string{"--rate-limit", "-r"}, rate)
+			rewritten = capFlagValue(rewritten, []string{"--workers"}, rate)
+		}
+	}
+	if hasToolCommand(rewritten, "x8") {
+		xArgs := argsAfterTool(rewritten, "x8")
+		if !isX8InfoOnly(xArgs) {
+			// x8 4.x has no --rate-limit; -d/--delay takes a plain integer in ms.
+			// Keeping -c 1 and -W 1 ensures delay enforces the per-target RPS cap.
+			delayMsStr, minDelayMs := policyDelayMilliseconds(policy)
+			rewritten = ensureMinIntFlagValue(rewritten, []string{"-d", "--delay"}, minDelayMs, delayMsStr)
+			rewritten = capFlagValue(rewritten, []string{"-c"}, "1")
+			rewritten = capFlagValue(rewritten, []string{"-W", "--workers"}, "1")
+			// x8 rejects --one-worker-per-host with -W 1 unless --force is passed.
+			if !hasExactFlag(xArgs, "--force") {
+				rewritten = removeBareFlag(rewritten, "--one-worker-per-host")
+			}
+		}
 	}
 	// Thread flags each tool actually accepts; the first entry is the one
 	// appended when none is present, so it must be valid for that tool.
@@ -654,6 +677,58 @@ func policyDelaySeconds(policy scanctx.RequestRatePolicy) (string, float64) {
 	return formatted, minVal
 }
 
+func policyDelayMilliseconds(policy scanctx.RequestRatePolicy) (string, int) {
+	delay := policy.Delay()
+	if delay <= 0 {
+		return "0", 0
+	}
+	ms := int(delay / time.Millisecond)
+	if ms == 0 {
+		ms = 1
+	}
+	return strconv.Itoa(ms), ms
+}
+
+func ensureMinIntFlagValue(command string, flags []string, minValue int, formatted string) string {
+	for _, flag := range flags {
+		re := flagValueRegexp(flag)
+		match := re.FindStringSubmatch(command)
+		if len(match) < 3 {
+			continue
+		}
+		current, err := strconv.Atoi(match[2])
+		if err == nil && current >= minValue {
+			return command
+		}
+		return re.ReplaceAllString(command, "${1}"+flag+" "+formatted)
+	}
+	return appendCommandArg(command, flags[0]+" "+formatted)
+}
+
+func hasExactFlag(args, flag string) bool {
+	for _, w := range splitShellWords(args) {
+		if w == "--" {
+			break
+		}
+		if w == flag {
+			return true
+		}
+	}
+	return false
+}
+
+func removeBareFlag(command, flag string) string {
+	re := regexp.MustCompile(flagCaseMode(flag) + `(^|\s)` + regexp.QuoteMeta(flag) + `($|\s)`)
+	for {
+		next := re.ReplaceAllString(command, "${1}${2}")
+		if next == command {
+			break
+		}
+		command = next
+	}
+	return strings.TrimSpace(collapseCommandSpaces(command))
+}
+
 func ensureMinFloatFlagValue(command string, flag string, minValue float64, formatted string) string {
 	re := flagValueRegexp(flag)
 	match := re.FindStringSubmatch(command)
@@ -678,6 +753,32 @@ func isInfoOnlyInvocation(args string) bool {
 		}
 	}
 	return false
+}
+
+func isX8InfoOnly(args string) bool {
+	for _, w := range splitShellWords(args) {
+		if w == "--" {
+			break
+		}
+		switch w {
+		case "-h", "--help", "-V", "--version":
+			return true
+		}
+	}
+	return false
+}
+
+func isNonHTTPDalfoxSubcommand(args string) bool {
+	words := splitShellWords(args)
+	if len(words) == 0 {
+		return true
+	}
+	switch strings.ToLower(words[0]) {
+	case "server", "payload", "mcp", "completion", "help", "version":
+		return true
+	default:
+		return false
+	}
 }
 
 func gobusterSubcommand(args string) string {
