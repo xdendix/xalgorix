@@ -227,15 +227,26 @@ func NormalizeCommandForRequestRatePolicy(contextID string, command string) (str
 
 func requestRatePolicyForContext(contextID string) scanctx.RequestRatePolicy {
 	contextID = normalizeContextID(contextID)
-	if sc := scanctx.Get(contextID); sc != nil {
+	sc := scanctx.Get(contextID)
+	if sc != nil {
 		if policy := sc.RequestRatePolicy(); policy.Enabled() {
 			return policy
 		}
 	}
+	var policy scanctx.RequestRatePolicy
 	if cfg := config.Get(); cfg != nil && cfg.RateLimitRPS > 0 {
-		return scanctx.NormalizeRequestRatePolicy(scanctx.RequestRatePolicy{MaxRPS: cfg.RateLimitRPS, Source: "XALGORIX_RATE_RPS"})
+		policy = scanctx.RequestRatePolicy{MaxRPS: cfg.RateLimitRPS, Source: "XALGORIX_RATE_RPS"}
 	}
-	return scanctx.RequestRatePolicy{}
+	if sc != nil && sc.IsBounty() {
+		bountyDefault := scanctx.RequestRatePolicy{
+			MaxRPS: scanctx.DefaultBountyRateLimitRPS,
+			Source: "bounty profile default",
+		}
+		if !policy.Enabled() || bountyDefault.MaxRPS < policy.MaxRPS {
+			policy = bountyDefault
+		}
+	}
+	return scanctx.NormalizeRequestRatePolicy(policy)
 }
 
 func rewriteCommandForRequestRatePolicy(command string, policy scanctx.RequestRatePolicy) string {
@@ -385,8 +396,20 @@ func rewriteCommandSegmentForRequestRatePolicy(segment string, policy scanctx.Re
 		rewritten = capFlagValue(rewritten, []string{"-t"}, rate)
 	}
 	if hasToolCommand(rewritten, "gobuster") {
-		rewritten = setFlagValue(rewritten, []string{"--delay"}, delay)
-		rewritten = setFlagValue(rewritten, []string{"-t"}, "1")
+		sub := gobusterSubcommand(argsAfterTool(rewritten, "gobuster"))
+		if sub != "" && !isInfoOnlyInvocation(argsAfterTool(rewritten, "gobuster")) {
+			delayFlags := []string{"--delay"}
+			if sub == "dir" || sub == "vhost" || sub == "fuzz" {
+				delayFlags = []string{"--delay", "-d"}
+			}
+			rewritten = setFlagValue(rewritten, delayFlags, delay)
+			rewritten = setFlagValue(rewritten, []string{"-t", "--threads"}, "1")
+		}
+	}
+	if hasToolCommand(rewritten, "sqlmap") && !isInfoOnlyInvocation(argsAfterTool(rewritten, "sqlmap")) {
+		delaySecStr, minDelaySec := policyDelaySeconds(policy)
+		rewritten = ensureMinFloatFlagValue(rewritten, "--delay", minDelaySec, delaySecStr)
+		rewritten = setFlagValue(rewritten, []string{"--threads"}, "1")
 	}
 	if hasToolCommand(rewritten, "xargs") {
 		rewritten = setExistingShortFlagValue(rewritten, "-P", "1")
@@ -619,6 +642,55 @@ func formatPolicyDelay(policy scanctx.RequestRatePolicy) string {
 		return strconv.Itoa(int(delay/time.Second)) + "s"
 	}
 	return strconv.Itoa(int(delay/time.Millisecond)) + "ms"
+}
+
+func policyDelaySeconds(policy scanctx.RequestRatePolicy) (string, float64) {
+	delay := policy.Delay()
+	if delay <= 0 {
+		return "0", 0
+	}
+	formatted := strconv.FormatFloat(delay.Seconds(), 'f', -1, 64)
+	minVal, _ := strconv.ParseFloat(formatted, 64)
+	return formatted, minVal
+}
+
+func ensureMinFloatFlagValue(command string, flag string, minValue float64, formatted string) string {
+	re := flagValueRegexp(flag)
+	match := re.FindStringSubmatch(command)
+	if len(match) < 3 {
+		return appendCommandArg(command, flag+" "+formatted)
+	}
+	current, err := strconv.ParseFloat(match[2], 64)
+	if err == nil && current >= minValue {
+		return command
+	}
+	return re.ReplaceAllString(command, "${1}"+flag+" "+formatted)
+}
+
+func isInfoOnlyInvocation(args string) bool {
+	for _, w := range splitShellWords(args) {
+		if w == "--" {
+			break
+		}
+		switch w {
+		case "-h", "-hh", "--help", "--version":
+			return true
+		}
+	}
+	return false
+}
+
+func gobusterSubcommand(args string) string {
+	words := splitShellWords(args)
+	if len(words) == 0 {
+		return ""
+	}
+	switch strings.ToLower(words[0]) {
+	case "dir", "vhost", "fuzz", "dns", "s3", "gcs", "tftp":
+		return strings.ToLower(words[0])
+	default:
+		return ""
+	}
 }
 
 type requestRateRuntime struct {

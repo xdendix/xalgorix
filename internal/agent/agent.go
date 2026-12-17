@@ -1826,7 +1826,11 @@ func (a *Agent) Run(targets []string, instruction string) {
 	// Wire per-scan auth + whitebox source here (in the scan goroutine) so a
 	// slow git clone never blocks scan creation or the HTTP handler.
 	a.prepareScanEnvironment()
-	ratePolicy := EffectiveRequestRatePolicy(a.cfg, instruction)
+	profile := ""
+	if a.scanCtx != nil {
+		profile = string(a.scanCtx.Profile())
+	}
+	ratePolicy := EffectiveRequestRatePolicyForProfile(a.cfg, profile, instruction)
 	if a.scanCtx != nil {
 		a.scanCtx.SetRequestRatePolicy(ratePolicy)
 	}

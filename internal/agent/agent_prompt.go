@@ -53,11 +53,15 @@ func (a *Agent) buildSystemPrompt(targets []string, instruction string, ratePoli
 		// cost on CPU-only inference.
 		toolSchema = "<tools>Tool definitions are supplied through the native API channel. Call them directly.</tools>"
 	}
-	if !ratePolicy.Enabled() {
-		ratePolicy = EffectiveRequestRatePolicy(a.cfg, instruction)
+	profile := ""
+	if a.scanCtx != nil {
+		profile = string(a.scanCtx.Profile())
 	}
 	if !ratePolicy.Enabled() {
-		ratePolicy = EffectiveRequestRatePolicy(config.Get(), instruction)
+		ratePolicy = EffectiveRequestRatePolicyForProfile(a.cfg, profile, instruction)
+	}
+	if !ratePolicy.Enabled() {
+		ratePolicy = EffectiveRequestRatePolicyForProfile(config.Get(), profile, instruction)
 	}
 	promptPolicy := ratePolicy
 	if !promptPolicy.Enabled() {
@@ -614,11 +618,15 @@ func (a *Agent) buildCoreSystemPrompt(targets []string, instruction string, rate
 	if a.nativeToolCalling {
 		toolSchema = "<tools>Tool definitions are supplied through the native API channel. Call them directly.</tools>"
 	}
-	if !ratePolicy.Enabled() {
-		ratePolicy = EffectiveRequestRatePolicy(a.cfg, instruction)
+	profile := ""
+	if a.scanCtx != nil {
+		profile = string(a.scanCtx.Profile())
 	}
 	if !ratePolicy.Enabled() {
-		ratePolicy = EffectiveRequestRatePolicy(config.Get(), instruction)
+		ratePolicy = EffectiveRequestRatePolicyForProfile(a.cfg, profile, instruction)
+	}
+	if !ratePolicy.Enabled() {
+		ratePolicy = EffectiveRequestRatePolicyForProfile(config.Get(), profile, instruction)
 	}
 	ratePolicySection := buildRequestRatePolicySection(ratePolicy)
 	core := fmt.Sprintf(`You are an elite autonomous AI penetration tester and bug bounty hunter with the mindset of a top-10 HackerOne researcher. You THINK like an attacker: you analyze application logic, understand business flows, find edge cases automated scanners miss, and chain low-severity findings into critical exploits.

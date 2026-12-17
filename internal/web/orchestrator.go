@@ -1201,7 +1201,7 @@ func (s *Server) runWildcardTarget(ctx context.Context, scanCfg *config.Config, 
 			ActiveScanID:  filepath.Base(scanDir),
 		})
 
-		discoveryRatePolicy := agent.EffectiveRequestRatePolicy(scanCfg, req.Instruction)
+		discoveryRatePolicy := agent.EffectiveRequestRatePolicyForProfile(scanCfg, req.Profile, req.Instruction)
 		// Organization-wide enumeration runs against the registrable root
 		// (www.example.com -> example.com), never the raw input string.
 		discoveryInstruction := buildDiscoveryInstruction(wt.Root, req.ReconMode, discoveryRatePolicy)

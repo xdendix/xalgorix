@@ -27,6 +27,11 @@ const (
 	ProfileBounty  EngagementProfile = "bounty"
 )
 
+// DefaultBountyRateLimitRPS is the default per-target outbound request cap
+// applied to scans running under ProfileBounty. Stricter XALGORIX_RATE_RPS or
+// custom instructions still take precedence.
+const DefaultBountyRateLimitRPS = 3
+
 // NormalizeProfile canonicalizes user-supplied profile values into a supported
 // EngagementProfile, defaulting to ProfilePentest when empty or unrecognized.
 func NormalizeProfile(raw string) EngagementProfile {

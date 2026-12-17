@@ -37,13 +37,34 @@ func instructionRequestRatePolicy(instruction string) scanctx.RequestRatePolicy 
 	return scanctx.RequestRatePolicy{}
 }
 
-// EffectiveRequestRatePolicy resolves the scan's outbound request budget. The
-// most restrictive non-zero policy wins, so a user instruction such as
-// "max 3 requests/sec" lowers the configured XALGORIX_RATE_RPS budget.
+// DefaultBountyRateLimitRPS mirrors scanctx.DefaultBountyRateLimitRPS for
+// callers in the agent package.
+const DefaultBountyRateLimitRPS = scanctx.DefaultBountyRateLimitRPS
+
+// EffectiveRequestRatePolicy resolves the scan's outbound request budget for
+// the default pentest profile. The most restrictive non-zero policy wins, so a
+// user instruction such as "max 3 requests/sec" lowers XALGORIX_RATE_RPS.
 func EffectiveRequestRatePolicy(cfg *config.Config, instruction string) scanctx.RequestRatePolicy {
+	return EffectiveRequestRatePolicyForProfile(cfg, string(scanctx.ProfilePentest), instruction)
+}
+
+// EffectiveRequestRatePolicyForProfile resolves the scan's outbound request
+// budget with engagement-profile defaults. Under ProfileBounty, traffic is
+// capped at DefaultBountyRateLimitRPS unless a stricter XALGORIX_RATE_RPS or
+// custom instruction is set.
+func EffectiveRequestRatePolicyForProfile(cfg *config.Config, profile string, instruction string) scanctx.RequestRatePolicy {
 	var policy scanctx.RequestRatePolicy
 	if cfg != nil && cfg.RateLimitRPS > 0 {
 		policy = scanctx.RequestRatePolicy{MaxRPS: cfg.RateLimitRPS, Source: "XALGORIX_RATE_RPS"}
+	}
+	if scanctx.NormalizeProfile(profile) == scanctx.ProfileBounty {
+		bountyDefault := scanctx.RequestRatePolicy{
+			MaxRPS: DefaultBountyRateLimitRPS,
+			Source: "bounty profile default",
+		}
+		if !policy.Enabled() || bountyDefault.MaxRPS < policy.MaxRPS {
+			policy = bountyDefault
+		}
 	}
 	custom := instructionRequestRatePolicy(instruction)
 	if custom.Enabled() && (!policy.Enabled() || custom.MaxRPS <= policy.MaxRPS) {
@@ -66,7 +87,8 @@ func buildRequestRatePolicySection(policy scanctx.RequestRatePolicy) string {
 - For nuclei/katana/naabu/feroxbuster (they focus load on one host/app), use rate flags at or below %d and keep concurrency at or below %d.
 - For nmap, do not use -T4/-T5 or --min-rate. Use -T2, --max-rate %d, and --scan-delay %s or slower.
 - For ffuf, use -rate %d and -t %d or lower. For gobuster, use --delay %s and a single worker because it has no reliable global RPS limiter.
-- For custom loops, xargs, parallel, or scripts, add sleeps/delays so aggregate traffic stays under %s requests/second.`, rate, policy.Source, threads, threads, threads, delay, threads, threads, delay, rate)
+- For sqlmap, use --delay %s and --threads 1 to avoid burst requests.
+- For custom loops, xargs, parallel, or scripts, add sleeps/delays so aggregate traffic stays under %s requests/second.`, rate, policy.Source, threads, threads, threads, delay, threads, threads, delay, formatRatePolicyDelaySeconds(policy), rate)
 }
 
 func rateLimitedChecklist(checklist string, policy scanctx.RequestRatePolicy) string {
@@ -101,4 +123,12 @@ func formatRatePolicyDelay(policy scanctx.RequestRatePolicy) string {
 		return strconv.Itoa(int(delay/time.Second)) + "s"
 	}
 	return strconv.Itoa(int(delay/time.Millisecond)) + "ms"
+}
+
+func formatRatePolicyDelaySeconds(policy scanctx.RequestRatePolicy) string {
+	delay := policy.Delay()
+	if delay <= 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(delay.Seconds(), 'f', -1, 64)
 }

@@ -66,3 +66,44 @@ func TestRateLimitedChecklistRemovesFastExamples(t *testing.T) {
 		}
 	}
 }
+
+func TestEffectiveRequestRatePolicyForProfile_BountyDefault(t *testing.T) {
+	for _, raw := range []string{"bounty", "bug-bounty"} {
+		policy := EffectiveRequestRatePolicyForProfile(&config.Config{RateLimitRPS: 10}, raw, "")
+		if policy.MaxRPS != DefaultBountyRateLimitRPS {
+			t.Fatalf("profile %q MaxRPS = %v, want %v", raw, policy.MaxRPS, DefaultBountyRateLimitRPS)
+		}
+		if policy.Source != "bounty profile default" {
+			t.Fatalf("profile %q Source = %q, want bounty profile default", raw, policy.Source)
+		}
+	}
+}
+
+func TestEffectiveRequestRatePolicyForProfile_PentestUnchanged(t *testing.T) {
+	policy := EffectiveRequestRatePolicyForProfile(&config.Config{RateLimitRPS: 10}, "pentest", "")
+	if policy.MaxRPS != 10 || policy.Source != "XALGORIX_RATE_RPS" {
+		t.Fatalf("pentest policy = %+v, want MaxRPS=10 XALGORIX_RATE_RPS", policy)
+	}
+}
+
+func TestEffectiveRequestRatePolicyForProfile_BountyMostRestrictiveWins(t *testing.T) {
+	if p := EffectiveRequestRatePolicyForProfile(&config.Config{RateLimitRPS: 2}, "bounty", ""); p.MaxRPS != 2 || p.Source != "XALGORIX_RATE_RPS" {
+		t.Fatalf("stricter config lost: %+v", p)
+	}
+	if p := EffectiveRequestRatePolicyForProfile(&config.Config{RateLimitRPS: 10}, "bounty", "max 1 requests/sec"); p.MaxRPS != 1 || p.Source != "custom instructions" {
+		t.Fatalf("stricter instruction lost: %+v", p)
+	}
+	if p := EffectiveRequestRatePolicyForProfile(&config.Config{RateLimitRPS: 10}, "bounty", "max 5 requests/sec"); p.MaxRPS != DefaultBountyRateLimitRPS || p.Source != "bounty profile default" {
+		t.Fatalf("looser instruction raised bounty cap: %+v", p)
+	}
+}
+
+func TestBuildRequestRatePolicySection_IncludesSqlmap(t *testing.T) {
+	policy := EffectiveRequestRatePolicyForProfile(&config.Config{RateLimitRPS: 10}, "bounty", "")
+	section := buildRequestRatePolicySection(policy)
+	for _, want := range []string{"max 3 requests/second", "sqlmap", "--delay 0.334", "--threads 1"} {
+		if !strings.Contains(section, want) {
+			t.Fatalf("policy section missing %q:\n%s", want, section)
+		}
+	}
+}
