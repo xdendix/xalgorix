@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/tools"
-	"github.com/xalgord/xalgorix/v4/internal/tools/codesearch"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
+	"github.com/xdendix/xalgorix/v4/internal/tools/codesearch"
 )
 
 const whiteboxSkill = "implementing-semgrep-for-custom-sast-rules" // devsecops

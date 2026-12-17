@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/auth"
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	"github.com/xalgord/xalgorix/v4/internal/providers"
+	"github.com/xdendix/xalgorix/v4/internal/auth"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/providers"
 )
 
 // newTestClient returns a Client wired to a minimal Config — enough for the

@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/config"
 )
 
 // send_request is not routed through Caido: without an outbound proxy it

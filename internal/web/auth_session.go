@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/config"
 	"golang.org/x/crypto/bcrypt"
 )
 

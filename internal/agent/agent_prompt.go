@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
-	"github.com/xalgord/xalgorix/v4/internal/tools/codesearch"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/tools/codesearch"
 )
 
 // nativeToolPromptRewrite swaps the blocks of the system prompt that tell the

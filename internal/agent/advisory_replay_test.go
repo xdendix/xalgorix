@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 )
 
 func newTestCtxStateWithDir(t *testing.T) (*scanctx.ScanContext, *ScanState) {

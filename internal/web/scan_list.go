@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 )
 
 // parsePageParams parses the `page` and `size` query parameters into a

@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
-	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
 )
 
 // http_request and send_request are checked on their destination: the

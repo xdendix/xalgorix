@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/xalgord/xalgorix/v4/internal/sandbox"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
-	"github.com/xalgord/xalgorix/v4/internal/tools"
+	"github.com/xdendix/xalgorix/v4/internal/sandbox"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
 )
 
 // ── Per-instance note stores ──

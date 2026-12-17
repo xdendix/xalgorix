@@ -9,9 +9,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/xalgord/xalgorix/v4/internal/methodology"
-	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
-	"github.com/xalgord/xalgorix/v4/internal/tools/httpclient"
+	"github.com/xdendix/xalgorix/v4/internal/methodology"
+	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
+	"github.com/xdendix/xalgorix/v4/internal/tools/httpclient"
 )
 
 // shouldBlockForMissingAuthPrerequisites prevents an anonymous assessment from

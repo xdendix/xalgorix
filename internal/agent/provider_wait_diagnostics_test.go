@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	"github.com/xalgord/xalgorix/v4/internal/llm"
-	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/llm"
+	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
 )
 
 func TestProviderWaitDiagnosticsStayInOperatorLogs(t *testing.T) {

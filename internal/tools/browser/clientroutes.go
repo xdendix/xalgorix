@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/tools"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
 )
 
 func discoverClientRoutesAtURL(ctxID, rawURL, proxy string) (tools.Result, error) {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 )
 
 // TestReport_SalvagesMissingDescriptionAndSeverity verifies that a proven

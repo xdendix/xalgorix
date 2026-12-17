@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/storage"
+	"github.com/xdendix/xalgorix/v4/internal/storage"
 )
 
 func TestGraphCheckpointResumesUnfinishedIdentitiesOnce(t *testing.T) {

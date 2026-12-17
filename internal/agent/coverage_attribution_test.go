@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 )
 
 // ── Coverage attribution (Part 21 cases 38-40) ───────────────────────────────

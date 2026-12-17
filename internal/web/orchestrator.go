@@ -17,14 +17,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/agent"
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	"github.com/xalgord/xalgorix/v4/internal/resources"
-	"github.com/xalgord/xalgorix/v4/internal/safe"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
-	"github.com/xalgord/xalgorix/v4/internal/tools/notes"
-	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
-	"github.com/xalgord/xalgorix/v4/internal/tools/terminal"
+	"github.com/xdendix/xalgorix/v4/internal/agent"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/resources"
+	"github.com/xdendix/xalgorix/v4/internal/safe"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/tools/notes"
+	"github.com/xdendix/xalgorix/v4/internal/tools/reporting"
+	"github.com/xdendix/xalgorix/v4/internal/tools/terminal"
 )
 
 // ────────────────────────────────────────────────────────

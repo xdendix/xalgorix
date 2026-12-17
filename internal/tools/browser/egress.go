@@ -11,8 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	egressproxy "github.com/xalgord/xalgorix/v4/internal/proxy"
-	"github.com/xalgord/xalgorix/v4/internal/tools"
+	egressproxy "github.com/xdendix/xalgorix/v4/internal/proxy"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
 )
 
 // errBrowserControlEndpoint refuses a page connection to the browser's own

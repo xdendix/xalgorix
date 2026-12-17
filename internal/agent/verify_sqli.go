@@ -38,10 +38,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
-	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
-	"github.com/xalgord/xalgorix/v4/internal/tools"
-	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
+	"github.com/xdendix/xalgorix/v4/internal/tools/reporting"
 )
 
 func (a *Agent) registerVerifySQLiTool(reg *tools.Registry) {

@@ -23,7 +23,7 @@
 package web
 
 import (
-	"github.com/xalgord/xalgorix/v4/internal/auth"
+	"github.com/xdendix/xalgorix/v4/internal/auth"
 )
 
 // maskAuthCredential redacts a credential string for outbound JSON

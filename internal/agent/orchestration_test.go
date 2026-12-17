@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/tools/skills"
+	"github.com/xdendix/xalgorix/v4/internal/tools/skills"
 )
 
 // ── Directive composition (Part 21: hook delivery) ───────────────────────────

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/tools"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
 )
 
 // guardedRegistry returns a registry for ctxID whose dial guard refuses the

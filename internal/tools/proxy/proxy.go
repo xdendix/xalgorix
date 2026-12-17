@@ -18,11 +18,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	"github.com/xalgord/xalgorix/v4/internal/proxy"
-	"github.com/xalgord/xalgorix/v4/internal/ratelimit"
-	"github.com/xalgord/xalgorix/v4/internal/tools"
-	"github.com/xalgord/xalgorix/v4/internal/tools/httpclient"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/proxy"
+	"github.com/xdendix/xalgorix/v4/internal/ratelimit"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
+	"github.com/xdendix/xalgorix/v4/internal/tools/httpclient"
 )
 
 // globalLimiter is initialized once from config when the package is loaded.

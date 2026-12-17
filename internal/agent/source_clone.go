@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	egressproxy "github.com/xalgord/xalgorix/v4/internal/proxy"
-	"github.com/xalgord/xalgorix/v4/internal/tools/codesearch"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	egressproxy "github.com/xdendix/xalgorix/v4/internal/proxy"
+	"github.com/xdendix/xalgorix/v4/internal/tools/codesearch"
 )
 
 // SetSourceUntrusted marks the scan's source repository as chosen by a

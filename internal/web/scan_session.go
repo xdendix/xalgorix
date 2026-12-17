@@ -11,13 +11,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/xalgord/xalgorix/v4/internal/agent"
-	"github.com/xalgord/xalgorix/v4/internal/llm"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
-	"github.com/xalgord/xalgorix/v4/internal/scanheaders"
-	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
-	"github.com/xalgord/xalgorix/v4/internal/tools/notes"
-	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
+	"github.com/xdendix/xalgorix/v4/internal/agent"
+	"github.com/xdendix/xalgorix/v4/internal/llm"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/scanheaders"
+	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
+	"github.com/xdendix/xalgorix/v4/internal/tools/notes"
+	"github.com/xdendix/xalgorix/v4/internal/tools/reporting"
 )
 
 // vulnNotificationDetails renders the Markdown body pushed to Telegram/Discord

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/safe"
+	"github.com/xdendix/xalgorix/v4/internal/safe"
 )
 
 // EngagementProfile defines whether a scan runs in full pentest mode or

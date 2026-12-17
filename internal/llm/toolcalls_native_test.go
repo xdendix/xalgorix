@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/config"
 )
 
 // newOpenAITestClient builds a client pinned to an OpenAI-style endpoint so the

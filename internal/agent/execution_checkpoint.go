@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/storage"
-	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
+	"github.com/xdendix/xalgorix/v4/internal/storage"
+	"github.com/xdendix/xalgorix/v4/internal/tools/reporting"
 )
 
 const executionCheckpointVersion = 1

@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	"github.com/xalgord/xalgorix/v4/internal/proxy"
-	"github.com/xalgord/xalgorix/v4/internal/resources"
-	"github.com/xalgord/xalgorix/v4/internal/scanheaders"
-	"github.com/xalgord/xalgorix/v4/internal/tui"
-	"github.com/xalgord/xalgorix/v4/internal/web"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/proxy"
+	"github.com/xdendix/xalgorix/v4/internal/resources"
+	"github.com/xdendix/xalgorix/v4/internal/scanheaders"
+	"github.com/xdendix/xalgorix/v4/internal/tui"
+	"github.com/xdendix/xalgorix/v4/internal/web"
 )
 
 // version can be set by the release build with -ldflags. Tagged Go installs
@@ -171,13 +171,13 @@ func main() {
 	goInstallFallback:
 		// Fallback: use go install with explicit version
 		fmt.Printf("Installing v%s via go install...\n", latestVer)
-		cmd := exec.Command("go", "install", "-v", "-ldflags", "-X main.version="+latestVer, "github.com/xalgord/xalgorix/v4/cmd/xalgorix@v"+latestVer)
+		cmd := exec.Command("go", "install", "-v", "-ldflags", "-X main.version="+latestVer, "github.com/xdendix/xalgorix/v4/cmd/xalgorix@v"+latestVer)
 		// GOPRIVATE makes the toolchain skip the public proxy and checksum DB
 		// for our module path; GOSUMDB=off avoids hitting sum.golang.org for
 		// this private module. (GONOSUMCHECK / GONOSUMDB are not real env vars.)
 		cmd.Env = append(os.Environ(),
 			"GOPROXY=direct",
-			"GOPRIVATE=github.com/xalgord/*",
+			"GOPRIVATE=github.com/xdendix/*",
 			"GOSUMDB=off",
 		)
 		cmd.Stdout = os.Stdout
@@ -185,7 +185,7 @@ func main() {
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintf(os.Stderr, "❌ Update failed: %v\n", err)
 			fmt.Fprintf(os.Stderr, "\nManual install:\n")
-			fmt.Fprintf(os.Stderr, "  GOPROXY=direct GOPRIVATE=github.com/xalgord/* GOSUMDB=off go install -v github.com/xalgord/xalgorix/v4/cmd/xalgorix@v%s\n", latestVer)
+			fmt.Fprintf(os.Stderr, "  GOPROXY=direct GOPRIVATE=github.com/xdendix/* GOSUMDB=off go install -v github.com/xdendix/xalgorix/v4/cmd/xalgorix@v%s\n", latestVer)
 			os.Exit(1)
 		}
 
@@ -921,10 +921,10 @@ func autoUpdate() {
 	} else {
 		// Fallback to go install
 		fmt.Println("   Installing update via go install...")
-		cmd := exec.Command("go", "install", "-v", "-ldflags", "-X main.version="+latestVer, "github.com/xalgord/xalgorix/v4/cmd/xalgorix@v"+latestVer)
+		cmd := exec.Command("go", "install", "-v", "-ldflags", "-X main.version="+latestVer, "github.com/xdendix/xalgorix/v4/cmd/xalgorix@v"+latestVer)
 		cmd.Env = append(os.Environ(),
 			"GOPROXY=direct",
-			"GOPRIVATE=github.com/xalgord/*",
+			"GOPRIVATE=github.com/xdendix/*",
 			"GOSUMDB=off",
 		)
 		cmd.Stdout = os.Stdout

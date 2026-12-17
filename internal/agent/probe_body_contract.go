@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
-	"github.com/xalgord/xalgorix/v4/internal/tools"
-	"github.com/xalgord/xalgorix/v4/internal/tools/httpclient"
+	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
+	"github.com/xdendix/xalgorix/v4/internal/tools/httpclient"
 )
 
 // bodyContractCandidates is a compact, generic set of high-signal JSON field

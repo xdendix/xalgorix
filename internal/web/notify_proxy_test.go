@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
+	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
 )
 
 // proxyRequest is what a test proxy saw: the method ("SOCKS" for a SOCKS5

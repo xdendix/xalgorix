@@ -13,8 +13,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/xalgord/xalgorix/v4/internal/providers"
-	"github.com/xalgord/xalgorix/v4/internal/scanheaders"
+	"github.com/xdendix/xalgorix/v4/internal/providers"
+	"github.com/xdendix/xalgorix/v4/internal/scanheaders"
 )
 
 // Config holds all Xalgorix configuration.

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/config"
 )
 
 // runExclusionResume resumes a wildcard scan whose discovery is done, with the

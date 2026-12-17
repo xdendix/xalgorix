@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/llm"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/llm"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 )
 
 // A stray non-UTF-8 byte early in a tool output (a binary file, a Latin-1

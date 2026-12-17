@@ -1,6 +1,6 @@
 package agent
 
-import "github.com/xalgord/xalgorix/v4/internal/tools/terminal"
+import "github.com/xdendix/xalgorix/v4/internal/tools/terminal"
 
 // normalizeTerminalCommand applies the pre-dispatch rewrites a terminal_execute
 // command receives before it runs: tool-flag fixups, the scan's request-rate

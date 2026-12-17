@@ -15,8 +15,8 @@ import (
 	// resolve even on minimal container images that ship without tzdata.
 	_ "time/tzdata"
 
-	"github.com/xalgord/xalgorix/v4/internal/safe"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/safe"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 )
 
 type ScanSchedule struct {

@@ -4,7 +4,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/config"
 )
 
 // effectiveWildcardExcludes merges the server-wide subdomain exclusion patterns

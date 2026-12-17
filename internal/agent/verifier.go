@@ -24,16 +24,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/llm"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
-	"github.com/xalgord/xalgorix/v4/internal/tools"
-	"github.com/xalgord/xalgorix/v4/internal/tools/browser"
-	"github.com/xalgord/xalgorix/v4/internal/tools/httpclient"
-	"github.com/xalgord/xalgorix/v4/internal/tools/notes"
-	oobtool "github.com/xalgord/xalgorix/v4/internal/tools/oob"
-	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
-	"github.com/xalgord/xalgorix/v4/internal/tools/terminal"
-	"github.com/xalgord/xalgorix/v4/internal/tools/websearch"
+	"github.com/xdendix/xalgorix/v4/internal/llm"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
+	"github.com/xdendix/xalgorix/v4/internal/tools/browser"
+	"github.com/xdendix/xalgorix/v4/internal/tools/httpclient"
+	"github.com/xdendix/xalgorix/v4/internal/tools/notes"
+	oobtool "github.com/xdendix/xalgorix/v4/internal/tools/oob"
+	"github.com/xdendix/xalgorix/v4/internal/tools/reporting"
+	"github.com/xdendix/xalgorix/v4/internal/tools/terminal"
+	"github.com/xdendix/xalgorix/v4/internal/tools/websearch"
 )
 
 const (

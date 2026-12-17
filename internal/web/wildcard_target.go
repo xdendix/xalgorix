@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/weppos/publicsuffix-go/publicsuffix"
-	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
+	"github.com/xdendix/xalgorix/v4/internal/tools/reporting"
 )
 
 // wildcardTarget is the normalized view of one user-supplied wildcard-scan

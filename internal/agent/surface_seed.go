@@ -16,8 +16,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/xalgord/xalgorix/v4/internal/attacksurface"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/attacksurface"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 )
 
 // maxSurfaceSeed bounds how many endpoints from an uploaded context artifact are

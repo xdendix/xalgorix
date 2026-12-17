@@ -23,13 +23,13 @@ import (
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	egressproxy "github.com/xalgord/xalgorix/v4/internal/proxy"
-	"github.com/xalgord/xalgorix/v4/internal/resources"
-	"github.com/xalgord/xalgorix/v4/internal/sandbox"
-	"github.com/xalgord/xalgorix/v4/internal/scanctx"
-	"github.com/xalgord/xalgorix/v4/internal/tools"
-	"github.com/xalgord/xalgorix/v4/internal/tools/terminal"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	egressproxy "github.com/xdendix/xalgorix/v4/internal/proxy"
+	"github.com/xdendix/xalgorix/v4/internal/resources"
+	"github.com/xdendix/xalgorix/v4/internal/sandbox"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/tools"
+	"github.com/xdendix/xalgorix/v4/internal/tools/terminal"
 )
 
 // browserCacheDir is the on-disk root for every browser cache, extension

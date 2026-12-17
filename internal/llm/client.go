@@ -21,10 +21,10 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
-	"github.com/xalgord/xalgorix/v4/internal/providers"
-	"github.com/xalgord/xalgorix/v4/internal/resources"
-	"github.com/xalgord/xalgorix/v4/internal/safe"
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/providers"
+	"github.com/xdendix/xalgorix/v4/internal/resources"
+	"github.com/xdendix/xalgorix/v4/internal/safe"
 )
 
 // Message represents a chat message.

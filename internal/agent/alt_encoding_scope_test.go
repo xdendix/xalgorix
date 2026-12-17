@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
+	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
 )
 
 func altEncodingGuardAgent(t *testing.T) *Agent {

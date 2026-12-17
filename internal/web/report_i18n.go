@@ -1,6 +1,6 @@
 package web
 
-import "github.com/xalgord/xalgorix/v4/internal/config"
+import "github.com/xdendix/xalgorix/v4/internal/config"
 
 // reportDisclaimerEN is the English disclaimer printed on the final report
 // page. Defined as a const so the report generator and the translation table

@@ -18,9 +18,9 @@ import (
 	"syscall"
 	"time"
 
-	egressproxy "github.com/xalgord/xalgorix/v4/internal/proxy"
-	"github.com/xalgord/xalgorix/v4/internal/safe"
-	"github.com/xalgord/xalgorix/v4/internal/scopeguard"
+	egressproxy "github.com/xdendix/xalgorix/v4/internal/proxy"
+	"github.com/xdendix/xalgorix/v4/internal/safe"
+	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
 	"golang.org/x/net/idna"
 )
 

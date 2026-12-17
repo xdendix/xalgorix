@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/auth"
-	"github.com/xalgord/xalgorix/v4/internal/llm"
+	"github.com/xdendix/xalgorix/v4/internal/auth"
+	"github.com/xdendix/xalgorix/v4/internal/llm"
 )
 
 // settingsExportVersion identifies the backup format. Bump on breaking

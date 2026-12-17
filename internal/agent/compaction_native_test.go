@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/xalgord/xalgorix/v4/internal/llm"
+	"github.com/xdendix/xalgorix/v4/internal/llm"
 )
 
 // Under XALGORIX_NATIVE_TOOL_CALLS the assistant's invocation lives in

@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/go-pdf/fpdf"
-	"github.com/xalgord/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/config"
 )
 
 // reportPDF wraps *fpdf.Fpdf so the report generator can transparently render

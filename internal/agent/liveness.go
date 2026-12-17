@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
+	"github.com/xdendix/xalgorix/v4/internal/tools/reporting"
 )
 
 const planValidationRecoveryLimit = 24

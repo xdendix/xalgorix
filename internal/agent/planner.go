@@ -38,7 +38,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/xalgord/xalgorix/v4/internal/methodology"
+	"github.com/xdendix/xalgorix/v4/internal/methodology"
 )
 
 // TaskStatus is the lifecycle state of a single planned task.

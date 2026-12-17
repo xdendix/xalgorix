@@ -38,7 +38,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/xalgord/xalgorix/v4/internal/providers"
+	"github.com/xdendix/xalgorix/v4/internal/providers"
 )
 
 // setupTokenFlowName is the Catalog_Entry.flow value the registry

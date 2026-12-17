@@ -3,7 +3,7 @@ package llm
 import (
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/config"
 )
 
 func TestKeyRotatorContains(t *testing.T) {

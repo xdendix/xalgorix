@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xalgord/xalgorix/v4/internal/tools/reporting"
+	"github.com/xdendix/xalgorix/v4/internal/tools/reporting"
 )
 
 func TestVerifierPromptPreservesRawTraversalPaths(t *testing.T) {
