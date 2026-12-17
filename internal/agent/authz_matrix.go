@@ -16,6 +16,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -39,14 +40,15 @@ type authzIdentity struct {
 
 // authzResult pairs an identity with its replay outcome.
 type authzResult struct {
-	identity authzIdentity
-	resp     *httpclient.RawResponse
-	mutation *httpclient.RawResponse
-	err      error
+	identity       authzIdentity
+	resp           *httpclient.RawResponse
+	mutationBefore *httpclient.RawResponse
+	mutation       *httpclient.RawResponse
+	err            error
 }
 
 var (
-	uuidDynamicRe      = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b`)
+	uuidDynamicRe      = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b`)
 	isoTimeDynamicRe   = regexp.MustCompile(`(?i)\b\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:?\d{2})\b`)
 	requestTokenRe     = regexp.MustCompile(`(?i)\b(?:nonce|csrf[_-]?token|request[_-]?id|trace[_-]?id|correlation[_-]?id|session[_-]?id)\s*[=:]\s*[a-z0-9._~+/-]+\b`)
 	jwtDynamicRe       = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
@@ -54,6 +56,20 @@ var (
 		"timestamp": true, "createdat": true, "updatedat": true, "modifiedat": true,
 		"nonce": true, "csrftoken": true, "requestid": true, "traceid": true,
 		"correlationid": true, "sessionid": true, "sessiontoken": true, "etag": true,
+	}
+	objectIDPathRe           = regexp.MustCompile(`(?:/|=)(?:\d+|[0-9a-f-]{12,})(?:/|$|\?)`)
+	commonBoilerplateJSONKey = map[string]bool{
+		"status": true, "ok": true, "success": true, "code": true, "error": true,
+		"message": true, "type": true, "version": true, "page": true, "limit": true,
+		"offset": true, "total": true, "currency": true, "locale": true,
+		"timezone": true, "lang": true,
+	}
+	sensitiveJSONKeyParts = []string{
+		"email", "phone", "mobile", "address", "ssn", "nik", "ktp", "npwp",
+		"token", "secret", "apikey", "password", "passwd", "iban", "cardnumber",
+		"creditcard", "accountnumber", "accountno", "invoice", "order", "salary",
+		"dob", "birthdate", "fullname", "username", "taxid", "userid", "ownerid",
+		"customerid",
 	}
 )
 
@@ -131,7 +147,7 @@ func (a *Agent) authzMatrixTool(args map[string]string) (tools.Result, error) {
 	if len(identities) < 2 {
 		return tools.Result{
 			Output:   "authz_matrix needs at least two distinct identities to compare. The configured accounts resolve to the same credentials or only anonymous access is available.",
-			Metadata: map[string]any{"duplicate_identitities": duplicateIdentities},
+			Metadata: map[string]any{"duplicate_identities": duplicateIdentities},
 		}, nil
 	}
 
@@ -139,26 +155,49 @@ func (a *Agent) authzMatrixTool(args map[string]string) (tools.Result, error) {
 	if a.scanCtx != nil {
 		delay = a.scanCtx.RequestRatePolicy().Delay()
 	}
-	results := make([]authzResult, 0, len(identities))
+	results := make([]authzResult, len(identities))
 	mutating := isMutatingMethod(method)
 	mutationBaseline := (*httpclient.RawResponse)(nil)
-	if mutating {
-		for _, id := range identities {
-			if id.role == "role-a" {
-				mutationBaseline, _ = a.sendRaw(httpclient.RawRequest{
-					Method: "GET", URL: u.String(), Headers: mergeHeaders(extra, id.headers),
-					FollowRedirects: false, TimeoutSec: 30,
-				})
-				break
-			}
+	currentState := (*httpclient.RawResponse)(nil)
+	baselineIdx := -1
+	for i, id := range identities {
+		if id.role != "anonymous" {
+			baselineIdx = i
+			break
 		}
 	}
-	for i, id := range identities {
+	// Run lowest-privilege identities first on mutating requests so an authorized
+	// role-a write/delete does not destroy or contaminate the resource state before
+	// lower-privilege identities are tested.
+	execOrder := make([]int, len(identities))
+	if mutating {
+		for i := range identities {
+			execOrder[i] = len(identities) - 1 - i
+		}
+	} else {
+		for i := range identities {
+			execOrder[i] = i
+		}
+	}
+	sentAny := false
+	if mutating && baselineIdx >= 0 {
 		if a.ctx != nil && a.ctx.Err() != nil {
 			return tools.Result{Error: "scan canceled during authorization matrix"}, nil
 		}
-		if i > 0 && delay > 0 {
-			time.Sleep(delay)
+		mutationBaseline, _ = a.sendRaw(httpclient.RawRequest{
+			Method: "GET", URL: u.String(), Headers: mergeHeaders(extra, identities[baselineIdx].headers),
+			FollowRedirects: false, TimeoutSec: 30,
+		})
+		currentState = mutationBaseline
+		sentAny = true
+	}
+	for _, idx := range execOrder {
+		id := identities[idx]
+		if a.ctx != nil && a.ctx.Err() != nil {
+			return tools.Result{Error: "scan canceled during authorization matrix"}, nil
+		}
+		if sentAny && delay > 0 && !sleepWithContext(a.ctx, delay) {
+			return tools.Result{Error: "scan canceled during authorization matrix"}, nil
 		}
 		resp, sErr := a.sendRaw(httpclient.RawRequest{
 			Method:          method,
@@ -168,11 +207,23 @@ func (a *Agent) authzMatrixTool(args map[string]string) (tools.Result, error) {
 			FollowRedirects: false, // observe 3xx→login as a restriction signal
 			TimeoutSec:      30,
 		})
+		sentAny = true
 		result := authzResult{identity: id, resp: resp, err: sErr}
 		if mutating && sErr == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 400 {
-			result.mutation = a.recheckMutation(u.String(), extra, id.headers)
+			if delay > 0 && !sleepWithContext(a.ctx, delay) {
+				return tools.Result{Error: "scan canceled during authorization matrix"}, nil
+			}
+			observerHeaders := id.headers
+			if baselineIdx >= 0 {
+				observerHeaders = identities[baselineIdx].headers
+			}
+			result.mutationBefore = currentState
+			result.mutation = a.recheckMutation(u.String(), extra, observerHeaders)
+			if result.mutation != nil {
+				currentState = result.mutation
+			}
 		}
-		results = append(results, result)
+		results[idx] = result
 	}
 
 	res := a.analyzeAuthzMatrix(u, method, parameter, expect, mutationBaseline, results)
@@ -329,6 +380,9 @@ func (a *Agent) analyzeAuthzMatrix(u *url.URL, method, parameter, expect string,
 
 	l := a.ledger()
 	recorded := 0
+	mutating := isMutatingMethod(method)
+	partialMatches := 0
+	var allSensitiveShared []string
 	for _, r := range results {
 		if r.err != nil {
 			fmt.Fprintf(&b, "  • %s: request error: %v\n", r.identity.label, r.err)
@@ -343,8 +397,38 @@ func (a *Agent) analyzeAuthzMatrix(u *url.URL, method, parameter, expect string,
 			fmt.Fprintf(&b, "  • %s: status %d, %d bytes  [authorized baseline]\n", r.identity.label, r.resp.StatusCode, r.resp.BodyLen)
 			continue
 		}
-		verdict, broken, confidence := classifyAccess(baseline, r.resp, mutationBaseline, r.mutation)
+		pre := r.mutationBefore
+		if pre == nil {
+			pre = mutationBaseline
+		}
+		verdict, broken, confidence := classifyAccess(baseline, r.resp, pre, r.mutation)
+		if !broken && mutating && r.resp.StatusCode >= 200 && r.resp.StatusCode < 300 {
+			if isDeleteStateChanged(method, pre, r.mutation) {
+				verdict = "DELETE succeeded and GET state changed from 2xx to 404/410 — likely broken access control"
+				broken = true
+				confidence = 0.95
+			} else if isBaselineInvalidatedByMutation(baseline, pre, r.mutation) {
+				verdict = "mutation changed authorized GET state and baseline identity was subsequently denied/conflicted — likely broken access control"
+				broken = true
+				confidence = 0.9
+			}
+		}
 		fmt.Fprintf(&b, "  • %s: status %d, %d bytes  → %s\n", r.identity.label, r.resp.StatusCode, r.resp.BodyLen, verdict)
+		if !broken && baseline != nil && baseline.StatusCode >= 200 && baseline.StatusCode < 300 &&
+			r.resp.StatusCode >= 200 && r.resp.StatusCode < 300 && !bodiesEquivalent(baseline.Body, r.resp.Body) {
+			shared, sensitive := sharedJSONFields(baseline.Body, r.resp.Body)
+			if len(shared) > 0 {
+				partialMatches += len(shared)
+				if len(sensitive) > 0 {
+					allSensitiveShared = append(allSensitiveShared, sensitive...)
+					fmt.Fprintf(&b, "    ↳ partial JSON overlap (%d shared field(s), sensitive/id: %s) — verify for partial data leakage\n",
+						len(shared), strings.Join(capStringSlice(sensitive, 12), ", "))
+				} else {
+					fmt.Fprintf(&b, "    ↳ partial JSON overlap (%d shared field(s): %s)\n",
+						len(shared), strings.Join(capStringSlice(shared, 12), ", "))
+				}
+			}
+		}
 
 		if broken && l != nil {
 			class := authzVulnClass(r.identity.role, method, parameter, u.EscapedPath())
@@ -382,7 +466,14 @@ func (a *Agent) analyzeAuthzMatrix(u *url.URL, method, parameter, expect string,
 	} else {
 		b.WriteString("\nNo cross-identity access-control difference detected (lower identities were denied or returned their own content). This is evidence the endpoint enforces authorization for the tested object.\n")
 	}
-	return tools.Result{Output: b.String(), Metadata: map[string]any{"recorded_hypotheses": recorded}}
+	meta := map[string]any{"recorded_hypotheses": recorded}
+	if partialMatches > 0 {
+		meta["partial_json_overlap"] = partialMatches
+	}
+	if len(allSensitiveShared) > 0 {
+		meta["sensitive_shared_fields"] = uniqueSortedStrings(allSensitiveShared)
+	}
+	return tools.Result{Output: b.String(), Metadata: meta}
 }
 
 // classifyAccess compares a lower identity's response to the authorized
@@ -471,13 +562,16 @@ func authzVulnClass(role, method, parameter, path string) string {
 		return "auth-bypass"
 	}
 	lowerPath := strings.ToLower(path)
-	if strings.Contains(lowerPath, "/admin") || strings.Contains(lowerPath, "/users") ||
+	if strings.Contains(lowerPath, "/admin") ||
 		strings.Contains(lowerPath, "/settings") || strings.Contains(lowerPath, "/roles") ||
 		strings.Contains(lowerPath, "/permissions") {
 		return "bfla"
 	}
-	if parameter != "" || regexp.MustCompile(`(?:/|=)(?:\d+|[0-9a-f-]{12,})(?:/|$|\?)`).MatchString(lowerPath) {
+	if parameter != "" || objectIDPathRe.MatchString(lowerPath) {
 		return "bola"
+	}
+	if strings.Contains(lowerPath, "/users") {
+		return "bfla"
 	}
 	if isMutatingMethod(method) {
 		return "bfla"
@@ -516,4 +610,139 @@ func truncateForEvidence(body []byte) string {
 		return string(body)
 	}
 	return string(body[:max]) + "…(truncated)"
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	if ctx == nil {
+		time.Sleep(d)
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func isDeleteStateChanged(method string, pre, post *httpclient.RawResponse) bool {
+	if strings.ToUpper(strings.TrimSpace(method)) != "DELETE" || pre == nil || post == nil {
+		return false
+	}
+	return pre.StatusCode >= 200 && pre.StatusCode < 300 && (post.StatusCode == 404 || post.StatusCode == 410)
+}
+
+func isBaselineInvalidatedByMutation(baseline, pre, post *httpclient.RawResponse) bool {
+	if pre == nil || post == nil {
+		return false
+	}
+	if pre.StatusCode < 200 || pre.StatusCode >= 300 || post.StatusCode < 200 || post.StatusCode >= 300 {
+		return false
+	}
+	if bodiesEquivalent(pre.Body, post.Body) {
+		return false
+	}
+	return baseline == nil || baseline.StatusCode == 404 || baseline.StatusCode == 409 || baseline.StatusCode == 410
+}
+
+func sharedJSONFields(a, b []byte) (shared []string, sensitive []string) {
+	var da, db any
+	if json.Unmarshal(bytes.TrimSpace(a), &da) != nil || json.Unmarshal(bytes.TrimSpace(b), &db) != nil {
+		return nil, nil
+	}
+	fa := map[string]string{}
+	fb := map[string]string{}
+	flattenJSONLeaves("", da, fa)
+	flattenJSONLeaves("", db, fb)
+	for k, va := range fa {
+		if vb, ok := fb[k]; ok && va == vb {
+			shared = append(shared, k)
+			if isSensitiveJSONKey(k) {
+				sensitive = append(sensitive, k)
+			}
+		}
+	}
+	sort.Strings(shared)
+	sort.Strings(sensitive)
+	return shared, sensitive
+}
+
+func flattenJSONLeaves(prefix string, v any, out map[string]string) {
+	switch val := v.(type) {
+	case map[string]any:
+		for k, child := range val {
+			compact := compactJSONKey(k)
+			if dynamicVolatileKey[compact] || commonBoilerplateJSONKey[compact] {
+				continue
+			}
+			next := k
+			if prefix != "" {
+				next = prefix + "." + k
+			}
+			flattenJSONLeaves(next, child, out)
+		}
+	case []any:
+		for i, child := range val {
+			flattenJSONLeaves(fmt.Sprintf("%s[%d]", prefix, i), child, out)
+		}
+	case string:
+		if prefix == "" || len(strings.TrimSpace(val)) < 2 {
+			return
+		}
+		out[prefix] = "s:" + strings.TrimSpace(val)
+	case float64:
+		if prefix == "" {
+			return
+		}
+		out[prefix] = fmt.Sprintf("n:%v", val)
+	}
+}
+
+func compactJSONKey(key string) string {
+	return strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(key))
+}
+
+func isSensitiveJSONKey(dotPath string) bool {
+	leaf := dotPath
+	if idx := strings.LastIndex(dotPath, "."); idx >= 0 {
+		leaf = dotPath[idx+1:]
+	}
+	if idx := strings.Index(leaf, "["); idx >= 0 {
+		leaf = leaf[:idx]
+	}
+	compact := compactJSONKey(leaf)
+	if compact == "id" {
+		return true
+	}
+	for _, part := range sensitiveJSONKeyParts {
+		if strings.Contains(compact, part) {
+			return true
+		}
+	}
+	return false
+}
+
+func capStringSlice(in []string, max int) []string {
+	if len(in) <= max {
+		return in
+	}
+	return append(append([]string(nil), in[:max]...), fmt.Sprintf("...(+%d more)", len(in)-max))
+}
+
+func uniqueSortedStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
