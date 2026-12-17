@@ -11,6 +11,13 @@ func TestInjectScanHeaders(t *testing.T) {
 	one := []string{"X-Bug-Bounty: ulises2k"}
 	two := []string{"X-Bug-Bounty: ulises2k", "X-Scan-ID: e-42"}
 	withUA := []string{"X-Bug-Bounty: ulises2k", "User-Agent: Xalgorix-run"}
+	sqlmapDefaults := []string{
+		"X-Bug-Bounty: ulises2k",
+		"User-Agent: Xalgorix-run",
+		"Referer: https://scan.example",
+		"Cookie: sid=default",
+		"Host: default.example",
+	}
 	tests := []struct {
 		name    string
 		cmd     string
@@ -84,6 +91,12 @@ func TestInjectScanHeaders(t *testing.T) {
 			want:    `curl -s https://t.com -H 'x-bug-bounty: someoneelse'`,
 		},
 		{
+			name:    "an attached curl -H header is not duplicated",
+			cmd:     `curl -s https://t.com -H"X-Bug-Bounty: someoneelse"`,
+			headers: one,
+			want:    `curl -s https://t.com -H"X-Bug-Bounty: someoneelse"`,
+		},
+		{
 			name:    "an existing wget --header is not duplicated",
 			cmd:     `wget -q https://t.com --header="X-Bug-Bounty: someoneelse"`,
 			headers: one,
@@ -120,6 +133,12 @@ func TestInjectScanHeaders(t *testing.T) {
 			want:    "stdbuf -eL curl -s https://t.com -H 'Referer: https://scan.example'",
 		},
 		{
+			name:    "unknown wrapper before curl is left untouched",
+			cmd:     "wrap -H 'X-Bug-Bounty: outer' curl -s https://t.com",
+			headers: one,
+			want:    "wrap -H 'X-Bug-Bounty: outer' curl -s https://t.com",
+		},
+		{
 			name:    "curl and wget stages each use their own syntax",
 			cmd:     "curl -s https://t.com/a | wget -q -i -",
 			headers: one,
@@ -149,6 +168,190 @@ func TestInjectScanHeaders(t *testing.T) {
 			headers: one,
 			want:    "httpx -silent -H 'X-Bug-Bounty: ulises2k' | nuclei -silent -H 'X-Bug-Bounty: ulises2k'",
 		},
+		// --- ffuf ---
+		{
+			name:    "ffuf gets multiple headers",
+			cmd:     "ffuf -u https://t.com/FUZZ -w words.txt",
+			headers: two,
+			want:    "ffuf -u https://t.com/FUZZ -w words.txt -H 'X-Bug-Bounty: ulises2k' -H 'X-Scan-ID: e-42'",
+		},
+		{
+			name:    "ffuf existing header is not duplicated",
+			cmd:     `ffuf -u https://t.com/FUZZ -w words.txt -H "x-bug-bounty: custom"`,
+			headers: two,
+			want:    `ffuf -u https://t.com/FUZZ -w words.txt -H "x-bug-bounty: custom" -H 'X-Scan-ID: e-42'`,
+		},
+		// --- gobuster ---
+		{
+			name:    "gobuster dir gets header",
+			cmd:     "gobuster dir -u https://t.com -w words.txt",
+			headers: one,
+			want:    "gobuster dir -u https://t.com -w words.txt -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "gobuster vhost via path gets header",
+			cmd:     "/usr/bin/gobuster vhost -u https://t.com -w subs.txt",
+			headers: one,
+			want:    "/usr/bin/gobuster vhost -u https://t.com -w subs.txt -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "gobuster fuzz gets header",
+			cmd:     "gobuster fuzz -u https://t.com/FUZZ -w words.txt",
+			headers: one,
+			want:    "gobuster fuzz -u https://t.com/FUZZ -w words.txt -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "gobuster dns is untouched",
+			cmd:     "gobuster dns -d example.com -w subs.txt",
+			headers: one,
+			want:    "gobuster dns -d example.com -w subs.txt",
+		},
+		{
+			name:    "gobuster s3 is untouched",
+			cmd:     "gobuster s3 -w buckets.txt",
+			headers: one,
+			want:    "gobuster s3 -w buckets.txt",
+		},
+		{
+			name:    "gobuster gcs is untouched",
+			cmd:     "gobuster gcs -w buckets.txt",
+			headers: one,
+			want:    "gobuster gcs -w buckets.txt",
+		},
+		{
+			name:    "gobuster tftp is untouched",
+			cmd:     "gobuster tftp -s 10.0.0.1 -w words.txt",
+			headers: one,
+			want:    "gobuster tftp -s 10.0.0.1 -w words.txt",
+		},
+		{
+			name:    "gobuster help is untouched",
+			cmd:     "gobuster --help",
+			headers: one,
+			want:    "gobuster --help",
+		},
+		{
+			name:    "gobuster help dir is untouched",
+			cmd:     "gobuster help dir",
+			headers: one,
+			want:    "gobuster help dir",
+		},
+		{
+			name:    "gobuster bare command is untouched",
+			cmd:     "gobuster",
+			headers: one,
+			want:    "gobuster",
+		},
+		{
+			name:    "gobuster dir existing --headers is not duplicated",
+			cmd:     `gobuster dir -u https://t.com -w words.txt --headers "X-Bug-Bounty: custom"`,
+			headers: two,
+			want:    `gobuster dir -u https://t.com -w words.txt --headers "X-Bug-Bounty: custom" -H 'X-Scan-ID: e-42'`,
+		},
+		{
+			name:    "gobuster dir -a keeps custom User-Agent",
+			cmd:     "gobuster dir -u https://t.com -w words.txt -a probe",
+			headers: withUA,
+			want:    "gobuster dir -u https://t.com -w words.txt -a probe -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "gobuster dir --useragent keeps custom User-Agent",
+			cmd:     "gobuster dir -u https://t.com -w words.txt --useragent=probe",
+			headers: withUA,
+			want:    "gobuster dir -u https://t.com -w words.txt --useragent=probe -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "gobuster dir --random-agent suppresses default User-Agent",
+			cmd:     "gobuster dir -u https://t.com -w words.txt --random-agent",
+			headers: withUA,
+			want:    "gobuster dir -u https://t.com -w words.txt --random-agent -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "gobuster dir --rua suppresses default User-Agent",
+			cmd:     "gobuster dir -u https://t.com -w words.txt --rua",
+			headers: withUA,
+			want:    "gobuster dir -u https://t.com -w words.txt --rua -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "gobuster dns piped into curl only rewrites curl",
+			cmd:     "gobuster dns -d example.com -w subs.txt | curl -s https://t.com",
+			headers: one,
+			want:    "gobuster dns -d example.com -w subs.txt | curl -s https://t.com -H 'X-Bug-Bounty: ulises2k'",
+		},
+		// --- katana & dalfox ---
+		{
+			name:    "katana gets header",
+			cmd:     "katana -u https://t.com -d 2 -silent",
+			headers: one,
+			want:    "katana -u https://t.com -d 2 -silent -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "dalfox url gets header",
+			cmd:     "dalfox url https://t.com/search?q=test --silence",
+			headers: one,
+			want:    "dalfox url https://t.com/search?q=test --silence -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "dalfox pipe keeps --user-agent",
+			cmd:     "echo https://t.com/?q=1 | dalfox pipe --silence --user-agent probe",
+			headers: withUA,
+			want:    "echo https://t.com/?q=1 | dalfox pipe --silence --user-agent probe -H 'X-Bug-Bounty: ulises2k'",
+		},
+		// --- sqlmap ---
+		{
+			name:    "sqlmap gets headers",
+			cmd:     "sqlmap -u 'https://t.com/?id=1' --batch",
+			headers: two,
+			want:    "sqlmap -u 'https://t.com/?id=1' --batch -H 'X-Bug-Bounty: ulises2k' -H 'X-Scan-ID: e-42'",
+		},
+		{
+			name:    "sqlmap detects second header in literal backslash-n --headers",
+			cmd:     `sqlmap -u 'https://t.com/?id=1' --headers="Accept-Language: fr\nX-Bug-Bounty: other"`,
+			headers: two,
+			want:    `sqlmap -u 'https://t.com/?id=1' --headers="Accept-Language: fr\nX-Bug-Bounty: other" -H 'X-Scan-ID: e-42'`,
+		},
+		{
+			name:    "sqlmap detects header in CRLF --headers with colon value",
+			cmd:     `sqlmap -u 'https://t.com/?id=1' --headers='Authorization: Bearer a:b:c\r\nX-Bug-Bounty: other'`,
+			headers: []string{"Authorization: Bearer default", "X-Bug-Bounty: ulises2k", "X-Scan-ID: e-42"},
+			want:    `sqlmap -u 'https://t.com/?id=1' --headers='Authorization: Bearer a:b:c\r\nX-Bug-Bounty: other' -H 'X-Scan-ID: e-42'`,
+		},
+		{
+			name:    "sqlmap detects header in ANSI-C quoted --headers",
+			cmd:     `sqlmap -u 'https://t.com/?id=1' --headers=$'Accept-Language: fr\nX-Bug-Bounty: other'`,
+			headers: two,
+			want:    `sqlmap -u 'https://t.com/?id=1' --headers=$'Accept-Language: fr\nX-Bug-Bounty: other' -H 'X-Scan-ID: e-42'`,
+		},
+		{
+			name:    "sqlmap detects header in real multiline --headers",
+			cmd:     "sqlmap -u 'https://t.com/?id=1' --headers=\"Accept-Language: fr\nX-Bug-Bounty: other\"",
+			headers: two,
+			want:    "sqlmap -u 'https://t.com/?id=1' --headers=\"Accept-Language: fr\nX-Bug-Bounty: other\" -H 'X-Scan-ID: e-42'",
+		},
+		{
+			name:    "sqlmap dedicated flags suppress defaults",
+			cmd:     "sqlmap -u 'https://t.com/?id=1' -A custom --referer=https://r.example --cookie='s=1' --host=override.example",
+			headers: sqlmapDefaults,
+			want:    "sqlmap -u 'https://t.com/?id=1' -A custom --referer=https://r.example --cookie='s=1' --host=override.example -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "sqlmap --random-agent suppresses default User-Agent",
+			cmd:     "sqlmap -u 'https://t.com/?id=1' --random-agent",
+			headers: withUA,
+			want:    "sqlmap -u 'https://t.com/?id=1' --random-agent -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "sqlmap --mobile suppresses default User-Agent",
+			cmd:     "sqlmap -u 'https://t.com/?id=1' --mobile",
+			headers: withUA,
+			want:    "sqlmap -u 'https://t.com/?id=1' --mobile -H 'X-Bug-Bounty: ulises2k'",
+		},
+		{
+			name:    "sqlmap --header singular prevents duplication",
+			cmd:     `sqlmap -u 'https://t.com/?id=1' --header="X-Bug-Bounty: other"`,
+			headers: two,
+			want:    `sqlmap -u 'https://t.com/?id=1' --header="X-Bug-Bounty: other" -H 'X-Scan-ID: e-42'`,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,6 +360,35 @@ func TestInjectScanHeaders(t *testing.T) {
 				t.Fatalf("injectScanHeaders(%q) =\n  %q\nwant\n  %q", tc.cmd, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestExtractHeaderNamesAfterToolSkipsWrapperFlags(t *testing.T) {
+	args := argsAfterTool("wrap -H 'X-Bug-Bounty: outer' curl -s https://t.com", "curl")
+	if got := extractHeaderNamesFromArgs(args); len(got) != 0 {
+		t.Fatalf("expected no headers after curl, got %#v (args=%q)", got, args)
+	}
+}
+
+func TestInjectScanHeadersIdempotentTwice(t *testing.T) {
+	headers := []string{"X-Bug-Bounty: dendi", "X-Scan-Token: a:b:c"}
+	cmds := []string{
+		"ffuf -u https://t.com/FUZZ -w words.txt",
+		"gobuster dir -u https://t.com -w words.txt",
+		"gobuster dns -d example.com -w subs.txt",
+		"katana -u https://t.com -silent",
+		"echo https://t.com/?q=1 | dalfox pipe --silence",
+		`sqlmap -u 'https://t.com/?id=1' --headers="Accept-Language: fr\nX-Bug-Bounty: other"`,
+		"for u in $(cat urls.txt); do curl -s \"$u\" | httpx -silent; done",
+		"wget -q https://t.com",
+		"nuclei -u https://t.com -silent",
+	}
+	for _, cmd := range cmds {
+		pass1 := injectScanHeaders(cmd, headers)
+		pass2 := injectScanHeaders(pass1, headers)
+		if pass2 != pass1 {
+			t.Fatalf("not idempotent for %q:\n  pass1: %q\n  pass2: %q", cmd, pass1, pass2)
+		}
 	}
 }
 
