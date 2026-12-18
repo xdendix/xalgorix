@@ -17,6 +17,8 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime
+import gzip
+import io
 import json
 import re
 import sys
@@ -42,13 +44,19 @@ CREDENTIAL_HEADERS = {
 
 DYNAMIC_VOLATILE_KEYS = {
     "timestamp", "createdat", "updatedat", "modifiedat", "nonce",
-    "csrftoken", "requestid", "traceid", "correlationid", "sessionid",
-    "sessiontoken", "etag",
+    "csrftoken", "requestid", "reqid", "xrequestid", "traceid", "xtraceid",
+    "correlationid", "sessionid", "sessiontoken", "etag", "epoch",
+    "unixtime", "servertime", "generatedat", "responsetime", "durationms",
+    "elapsedms",
 }
 
 COMMON_BOILERPLATE_KEYS = {
     "status", "ok", "success", "code", "error", "message", "type", "version",
     "page", "limit", "offset", "total", "currency", "locale", "timezone", "lang",
+}
+SOFT_ERROR_META_KEYS = {
+    "errors", "detail", "details", "reason", "msg", "meta", "hint", "err",
+    "errorcode", "trace", "path",
 }
 
 SENSITIVE_KEY_PARTS = (
@@ -71,10 +79,59 @@ JWT_DYNAMIC_RE = re.compile(
     r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"
 )
 REQUEST_TOKEN_RE = re.compile(
-    r"\b(?:nonce|csrf[_-]?token|request[_-]?id|trace[_-]?id|correlation[_-]?id|session[_-]?id)\s*[=:]\s*[a-z0-9._~+/-]+\b",
+    r"\b(?:nonce|csrf[_-]?token|request[_-]?id|req[_-]?id|trace[_-]?id|correlation[_-]?id|session[_-]?id)\s*[=:]\s*[a-z0-9._~+/-]+\b",
     re.IGNORECASE,
 )
 OBJECT_ID_PATH_RE = re.compile(r"(?:/|=)(?:\d+|[0-9a-f-]{12,})(?:/|$|\?)", re.IGNORECASE)
+
+EMPTY_CANONICAL_BODIES = {"", "{}", "[]", "null"}
+MAX_GUNZIP_BYTES = 5 * 1024 * 1024
+
+PUBLIC_PATH_RE = re.compile(
+    r"/(?:public|plans|pricing|health|healthz|ready|readyz|livez|status|version|"
+    r"ping|metadata|openapi|swagger|docs|changelog|blog|faq|about|terms|privacy|"
+    r"robots\.txt|sitemap\.xml|manifest\.json)(?:/|$)",
+    re.IGNORECASE,
+)
+LOGIN_REDIRECT_RE = re.compile(
+    r"(?:^|/)(?:login|log[-_]?in|signin|sign[-_]?in|sso|saml|oauth2?|"
+    r"auth(?:/(?:login|signin|sso|saml|authorize))?|"
+    r"unauthorized|unauthenticated|forbidden|access[-_]?denied)(?:[/?#]|$)",
+    re.IGNORECASE,
+)
+GENERIC_PUBLIC_EMAIL_RE = re.compile(
+    r"^(?:support|info|help|helpdesk|contact|contactus|sales|press|media|legal|"
+    r"privacy|security|abuse|noreply|no-reply|donotreply|do-not-reply|"
+    r"notifications?|customerservice|feedback|careers|jobs)@[^@\s]+\.[^@\s]+$",
+    re.IGNORECASE,
+)
+SOFT_ERROR_STATUS_VALUES = {
+    "error", "fail", "failed", "denied", "unauthorized",
+    "forbidden", "unauthenticated", "access_denied", "access-denied",
+}
+SOFT_ERROR_CODES = {
+    401, 403, "401", "403",
+    "UNAUTHORIZED", "FORBIDDEN", "UNAUTHENTICATED", "ACCESS_DENIED",
+}
+AUTH_DENIAL_MSG_RE = re.compile(
+    r"\b(?:unauthorized|unauthenticated|forbidden|access\s+denied|"
+    r"permission\s+denied|not\s+authorized|login\s+required|"
+    r"please\s+log\s*in|invalid\s+token|token\s+expired|session\s+expired)\b",
+    re.IGNORECASE,
+)
+HTML_LOGIN_INPUT_RE = re.compile(
+    r"""<input\b[^>]*\btype\s*=\s*["']?password["']?""",
+    re.IGNORECASE,
+)
+HTML_LOGIN_FORM_RE = re.compile(
+    r"""<form\b[^>]*\b(?:action|id|name)\s*=\s*["'][^"']*(?:login|log-in|signin|sign-in|auth|sso)""",
+    re.IGNORECASE,
+)
+HTML_LOGIN_TITLE_RE = re.compile(
+    r"<title[^>]*>[^<]*(?:sign\s*in|log\s*in|login|single\s*sign-on|sso|authenticate)[^<]*</title>",
+    re.IGNORECASE,
+)
+HTML_FORM_RE = re.compile(r"<form\b", re.IGNORECASE)
 
 
 @dataclasses.dataclass
@@ -170,8 +227,20 @@ def redact_headers(headers: dict[str, str]) -> dict[str, str]:
     }
 
 
+def _expand_secret_variants(secret: str, out: set[str]) -> None:
+    out.add(secret)
+    q_strict = urllib.parse.quote(secret, safe="")
+    q_plus = urllib.parse.quote_plus(secret)
+    if q_strict != secret:
+        out.add(q_strict)
+    if q_plus != secret:
+        out.add(q_plus)
+    if "/" in secret:
+        out.add(secret.replace("/", r"\/"))
+
+
 def collect_role_secrets(roles: list[RoleSpec]) -> list[str]:
-    secrets: set[str] = set()
+    raw_secrets: set[str] = set()
     for role in roles:
         for k, v in role.headers.items():
             kl = k.lower()
@@ -179,25 +248,31 @@ def collect_role_secrets(roles: list[RoleSpec]) -> list[str]:
                 continue
             val = v.strip()
             if len(val) >= 4:
-                secrets.add(val)
+                raw_secrets.add(val)
             if kl == "cookie":
                 for pair in val.split(";"):
                     _, sep, cval = pair.partition("=")
                     cval = cval.strip()
                     if sep and len(cval) >= 6:
-                        secrets.add(cval)
+                        raw_secrets.add(cval)
             elif " " in val:
                 _, _, tok = val.partition(" ")
                 tok = tok.strip()
                 if len(tok) >= 6:
-                    secrets.add(tok)
-    return sorted(secrets, key=len, reverse=True)
+                    raw_secrets.add(tok)
+    expanded: set[str] = set()
+    for s in raw_secrets:
+        _expand_secret_variants(s, expanded)
+    return sorted(expanded, key=len, reverse=True)
 
 
 def redact_text(text: str, secrets: list[str]) -> str:
     out = text
     for secret in secrets:
-        if secret in out:
+        if "%" in secret:
+            if re.search(re.escape(secret), out, flags=re.IGNORECASE):
+                out = re.sub(re.escape(secret), lambda _: "<redacted>", out, flags=re.IGNORECASE)
+        elif secret in out:
             out = out.replace(secret, "<redacted>")
     return out
 
@@ -248,8 +323,18 @@ def remove_volatile_json(value: Any) -> Any:
     return value
 
 
+def maybe_gunzip(body: bytes) -> bytes:
+    if len(body) >= 2 and body[:2] == b"\x1f\x8b":
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(body)) as gz:
+                return gz.read(MAX_GUNZIP_BYTES)
+        except (OSError, EOFError):
+            return body
+    return body
+
+
 def canonical_body(body: bytes) -> str:
-    trimmed = body.strip()
+    trimmed = maybe_gunzip(body).strip()
     if not trimmed:
         return ""
     try:
@@ -285,18 +370,35 @@ def flatten_json_leaves(prefix: str, value: Any, out: dict[str, str]) -> None:
             out[prefix] = f"n:{value}"
 
 
-def is_sensitive_json_key(dot_path: str) -> bool:
+def is_generic_public_email(raw_val: str) -> bool:
+    val = raw_val[2:] if raw_val.startswith("s:") else raw_val
+    return bool(GENERIC_PUBLIC_EMAIL_RE.match(val.strip()))
+
+
+def is_sensitive_json_key(dot_path: str, raw_val: str = "", include_bare_id: bool = True) -> bool:
     leaf = dot_path.rsplit(".", 1)[-1].split("[", 1)[0]
     ck = compact_key(leaf)
     if ck == "id":
-        return True
+        return include_bare_id
+    if "email" in ck and raw_val and is_generic_public_email(raw_val):
+        return False
     return any(part in ck for part in SENSITIVE_KEY_PARTS)
+
+
+def has_pii_or_private_json_fields(body: bytes) -> bool:
+    try:
+        decoded = json.loads(maybe_gunzip(body).strip())
+    except (ValueError, UnicodeDecodeError):
+        return False
+    leaves: dict[str, str] = {}
+    flatten_json_leaves("", decoded, leaves)
+    return any(is_sensitive_json_key(k, v, include_bare_id=False) for k, v in leaves.items())
 
 
 def shared_json_fields(body_a: bytes, body_b: bytes) -> tuple[list[str], list[str]]:
     try:
-        da = json.loads(body_a.strip())
-        db = json.loads(body_b.strip())
+        da = json.loads(maybe_gunzip(body_a).strip())
+        db = json.loads(maybe_gunzip(body_b).strip())
     except (ValueError, UnicodeDecodeError):
         return [], []
     fa: dict[str, str] = {}
@@ -304,8 +406,83 @@ def shared_json_fields(body_a: bytes, body_b: bytes) -> tuple[list[str], list[st
     flatten_json_leaves("", da, fa)
     flatten_json_leaves("", db, fb)
     shared = sorted(k for k, v in fa.items() if fb.get(k) == v)
-    sensitive = sorted(k for k in shared if is_sensitive_json_key(k))
+    sensitive = sorted(k for k in shared if is_sensitive_json_key(k, fa[k]))
     return shared, sensitive
+
+
+def is_html_login_page(snap: ResponseSnapshot) -> bool:
+    raw = maybe_gunzip(snap.body)[:16384]
+    if not raw:
+        return False
+    text = raw.decode("utf-8", errors="replace")
+    lower = text.lstrip().lower()
+    is_html = "html" in snap.content_type.lower() or lower.startswith(("<!doctype html", "<html", "<head", "<body"))
+    if not is_html:
+        return False
+    if HTML_LOGIN_INPUT_RE.search(text):
+        return True
+    if HTML_LOGIN_FORM_RE.search(text):
+        return True
+    if HTML_LOGIN_TITLE_RE.search(text) and HTML_FORM_RE.search(text):
+        return True
+    return False
+
+
+def has_non_boilerplate_payload(obj: dict[str, Any]) -> bool:
+    for k, v in obj.items():
+        ck = compact_key(str(k))
+        if ck in COMMON_BOILERPLATE_KEYS or ck in DYNAMIC_VOLATILE_KEYS or ck in SOFT_ERROR_META_KEYS:
+            continue
+        if v is None or v is False or v == "" or v == [] or v == {}:
+            continue
+        return True
+    return False
+
+
+def is_soft_error_json(body: bytes) -> tuple[bool, str]:
+    trimmed = maybe_gunzip(body).strip()
+    if not trimmed:
+        return False, ""
+    try:
+        obj = json.loads(trimmed)
+    except (ValueError, UnicodeDecodeError):
+        return False, ""
+    if not isinstance(obj, dict) or not obj:
+        return False, ""
+    data_val = obj.get("data")
+    has_real_data = bool(data_val) if isinstance(data_val, (dict, list)) else (data_val not in (None, False, ""))
+    if has_real_data or has_pii_or_private_json_fields(body):
+        return False, ""
+    errs = obj.get("errors")
+    if isinstance(errs, list) and len(errs) > 0:
+        return True, "errors[]"
+    for bkey in ("ok", "success", "authorized", "authenticated", "allowed"):
+        if obj.get(bkey) is False:
+            return True, f"{bkey}=false"
+    status_val = obj.get("status")
+    if isinstance(status_val, str) and status_val.strip().lower() in SOFT_ERROR_STATUS_VALUES:
+        return True, f"status={status_val.strip().lower()}"
+    code_val = obj.get("code")
+    if code_val in SOFT_ERROR_CODES or (isinstance(code_val, str) and code_val.strip().upper() in SOFT_ERROR_CODES):
+        return True, f"code={code_val}"
+    err_val = obj.get("error")
+    has_err = (
+        err_val is True
+        or (isinstance(err_val, str) and bool(err_val.strip()))
+        or (isinstance(err_val, dict) and bool(err_val))
+        or (isinstance(err_val, list) and bool(err_val))
+    )
+    if has_err:
+        if not has_non_boilerplate_payload(obj):
+            return True, "error field present"
+        if isinstance(err_val, str) and len(obj) <= 4 and AUTH_DENIAL_MSG_RE.search(err_val):
+            return True, "error auth-denial"
+    if len(obj) <= 4 and not has_non_boilerplate_payload(obj):
+        for mkey in ("message", "detail", "reason", "msg"):
+            mv = obj.get(mkey)
+            if isinstance(mv, str) and AUTH_DENIAL_MSG_RE.search(mv):
+                return True, f"{mkey} auth-denial"
+    return False, ""
 
 
 def infer_vuln_class(role: RoleSpec, method: str, path: str) -> str:
@@ -334,13 +511,29 @@ def classify_access(
         return {"verdict": "RESTRICTED", "broken": False, "confidence": 0.0, "note": "denied (401/403)", "shared_fields": [], "sensitive_fields": []}
     if 300 <= other.status < 400:
         loc = f" -> {other.location}" if other.location else ""
-        return {"verdict": "RESTRICTED_REDIRECT", "broken": False, "confidence": 0.0, "note": f"redirect {other.status}{loc}", "shared_fields": [], "sensitive_fields": []}
+        if other.location and LOGIN_REDIRECT_RE.search(other.location):
+            return {"verdict": "RESTRICTED_REDIRECT", "broken": False, "confidence": 0.0, "note": f"auth redirect {other.status}{loc}", "shared_fields": [], "sensitive_fields": []}
+        return {"verdict": "VERIFY_REDIRECT", "broken": False, "confidence": 0.25, "note": f"non-auth redirect {other.status}{loc}", "shared_fields": [], "sensitive_fields": []}
     if 200 <= other.status < 300:
         if baseline is None or not (200 <= baseline.status < 300):
             return {"verdict": "VERIFY_BASELINE_NOT_2XX", "broken": False, "confidence": 0.5, "note": "2xx while baseline was non-2xx", "shared_fields": [], "sensitive_fields": []}
+        base_login = is_html_login_page(baseline)
+        other_login = is_html_login_page(other)
+        if other_login and not base_login:
+            return {"verdict": "RESTRICTED_LOGIN_PAGE", "broken": False, "confidence": 0.0, "note": "2xx HTML login page", "shared_fields": [], "sensitive_fields": []}
+        if base_login and other_login:
+            return {"verdict": "VERIFY_LOGIN_PAGE_2XX", "broken": False, "confidence": 0.0, "note": "both returned HTML login page (baseline session may be expired)", "shared_fields": [], "sensitive_fields": []}
+        base_soft, base_soft_why = is_soft_error_json(baseline.body)
+        other_soft, other_soft_why = is_soft_error_json(other.body)
+        if other_soft and not base_soft:
+            return {"verdict": "RESTRICTED_SOFT_ERROR", "broken": False, "confidence": 0.0, "note": f"soft-error 2xx ({other_soft_why})", "shared_fields": [], "sensitive_fields": []}
+        if base_soft and other_soft:
+            return {"verdict": "SOFT_ERROR_2XX", "broken": False, "confidence": 0.0, "note": f"both returned soft-error 2xx ({other_soft_why})", "shared_fields": [], "sensitive_fields": []}
+        if base_soft and not other_soft:
+            return {"verdict": "VERIFY_BASELINE_SOFT_ERROR", "broken": False, "confidence": 0.5, "note": f"2xx content while baseline returned soft-error ({base_soft_why})", "shared_fields": [], "sensitive_fields": []}
         ca = canonical_body(baseline.body)
         cb = canonical_body(other.body)
-        if not ca and not cb:
+        if ca in EMPTY_CANONICAL_BODIES and cb in EMPTY_CANONICAL_BODIES:
             if mut_pre is not None and mut_post is not None and method.upper() in MUTATING_METHODS:
                 return _classify_mutation_effect(mut_pre, mut_post, method)
             return {"verdict": "VERIFY_EMPTY_2XX", "broken": False, "confidence": 0.45, "note": "both returned empty 2xx body", "shared_fields": [], "sensitive_fields": []}
@@ -650,12 +843,36 @@ def run_diff(
 
             base_snap = snapshots[baseline_idx]
             parsed_path = urllib.parse.urlsplit(ep.url).path
-            comparisons: list[dict[str, Any]] = []
+            raw_verdicts: dict[int, dict[str, Any]] = {}
             for idx, role in enumerate(roles):
                 if idx == baseline_idx:
                     continue
                 mut_pre, mut_post = mut_pairs.get(idx, (None, None))
-                verdict = classify_access(base_snap, snapshots[idx], mut_pre, mut_post, ep.method)
+                raw_verdicts[idx] = classify_access(base_snap, snapshots[idx], mut_pre, mut_post, ep.method)
+
+            anon_idx = next((i for i, r in enumerate(roles) if r.is_anonymous and i != baseline_idx), None)
+            if anon_idx is not None and raw_verdicts[anon_idx]["verdict"] == "LIKELY_BROKEN" and not is_mutating:
+                is_public_candidate = (
+                    bool(PUBLIC_PATH_RE.search(parsed_path))
+                    and not bool(OBJECT_ID_PATH_RE.search(parsed_path))
+                    and not has_pii_or_private_json_fields(base_snap.body)
+                )
+                for idx, v in raw_verdicts.items():
+                    if v["verdict"] != "LIKELY_BROKEN":
+                        continue
+                    if is_public_candidate:
+                        v["verdict"] = "LIKELY_PUBLIC"
+                        v["broken"] = False
+                        v["confidence"] = 0.0
+                        v["note"] = "anonymous also received identical 2xx on public-like path (no PII/private fields)"
+                    else:
+                        v["note"] += " [also accessible anonymously — confirm if intentionally public]"
+
+            comparisons: list[dict[str, Any]] = []
+            for idx, role in enumerate(roles):
+                if idx == baseline_idx:
+                    continue
+                verdict = raw_verdicts[idx]
                 vuln_class = infer_vuln_class(role, ep.method, parsed_path) if verdict["broken"] else ""
                 row = {
                     "role": role.name,

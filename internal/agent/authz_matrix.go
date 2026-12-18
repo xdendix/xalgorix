@@ -16,9 +16,11 @@ package agent
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"regexp"
 	"sort"
@@ -50,12 +52,15 @@ type authzResult struct {
 var (
 	uuidDynamicRe      = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b`)
 	isoTimeDynamicRe   = regexp.MustCompile(`(?i)\b\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:?\d{2})\b`)
-	requestTokenRe     = regexp.MustCompile(`(?i)\b(?:nonce|csrf[_-]?token|request[_-]?id|trace[_-]?id|correlation[_-]?id|session[_-]?id)\s*[=:]\s*[a-z0-9._~+/-]+\b`)
+	requestTokenRe     = regexp.MustCompile(`(?i)\b(?:nonce|csrf[_-]?token|request[_-]?id|req[_-]?id|trace[_-]?id|correlation[_-]?id|session[_-]?id)\s*[=:]\s*[a-z0-9._~+/-]+\b`)
 	jwtDynamicRe       = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
 	dynamicVolatileKey = map[string]bool{
 		"timestamp": true, "createdat": true, "updatedat": true, "modifiedat": true,
-		"nonce": true, "csrftoken": true, "requestid": true, "traceid": true,
-		"correlationid": true, "sessionid": true, "sessiontoken": true, "etag": true,
+		"nonce": true, "csrftoken": true, "requestid": true, "reqid": true,
+		"xrequestid": true, "traceid": true, "xtraceid": true,
+		"correlationid": true, "sessionid": true, "sessiontoken": true,
+		"etag": true, "epoch": true, "unixtime": true, "servertime": true,
+		"generatedat": true, "responsetime": true, "durationms": true, "elapsedms": true,
 	}
 	objectIDPathRe           = regexp.MustCompile(`(?:/|=)(?:\d+|[0-9a-f-]{12,})(?:/|$|\?)`)
 	commonBoilerplateJSONKey = map[string]bool{
@@ -64,6 +69,25 @@ var (
 		"offset": true, "total": true, "currency": true, "locale": true,
 		"timezone": true, "lang": true,
 	}
+	softErrorMetaKeys = map[string]bool{
+		"errors": true, "detail": true, "details": true, "reason": true, "msg": true,
+		"meta": true, "hint": true, "err": true, "errorcode": true, "trace": true, "path": true,
+	}
+	emptyCanonicalBodies = map[string]bool{
+		"": true, "{}": true, "[]": true, "null": true,
+	}
+	softErrorStatusValues = map[string]bool{
+		"error": true, "fail": true, "failed": true, "denied": true,
+		"unauthorized": true, "forbidden": true, "unauthenticated": true,
+		"access_denied": true, "access-denied": true,
+	}
+	loginRedirectRe       = regexp.MustCompile(`(?i)(?:^|/)(?:login|log[-_]?in|signin|sign[-_]?in|sso|saml|oauth2?|auth(?:/(?:login|signin|sso|saml|authorize))?|unauthorized|unauthenticated|forbidden|access[-_]?denied)(?:[/?#]|$)`)
+	genericPublicEmailRe  = regexp.MustCompile(`(?i)^(?:support|info|help|helpdesk|contact|contactus|sales|press|media|legal|privacy|security|abuse|noreply|no-reply|donotreply|do-not-reply|notifications?|customerservice|feedback|careers|jobs)@[^@\s]+\.[^@\s]+$`)
+	authDenialMsgRe       = regexp.MustCompile(`(?i)\b(?:unauthorized|unauthenticated|forbidden|access\s+denied|permission\s+denied|not\s+authorized|login\s+required|please\s+log\s*in|invalid\s+token|token\s+expired|session\s+expired)\b`)
+	htmlLoginInputRe      = regexp.MustCompile(`(?i)<input\b[^>]*\btype\s*=\s*["']?password["']?`)
+	htmlLoginFormRe       = regexp.MustCompile(`(?i)<form\b[^>]*\b(?:action|id|name)\s*=\s*["'][^"']*(?:login|log-in|signin|sign-in|auth|sso)`)
+	htmlLoginTitleRe      = regexp.MustCompile(`(?i)<title[^>]*>[^<]*(?:sign\s*in|log\s*in|login|single\s*sign-on|sso|authenticate)[^<]*</title>`)
+	htmlFormRe            = regexp.MustCompile(`(?i)<form\b`)
 	sensitiveJSONKeyParts = []string{
 		"email", "phone", "mobile", "address", "ssn", "nik", "ktp", "npwp",
 		"token", "secret", "apikey", "password", "passwd", "iban", "cardnumber",
@@ -72,6 +96,8 @@ var (
 		"customerid",
 	}
 )
+
+const maxGunzipAuthzBytes = 5 * 1024 * 1024
 
 // registerAuthzMatrixTool registers the Agent-bound authz_matrix tool. It is
 // Agent-bound (not a standalone package) because it needs BOTH configured
@@ -463,6 +489,10 @@ func (a *Agent) analyzeAuthzMatrix(u *url.URL, method, parameter, expect string,
 
 	if recorded > 0 {
 		fmt.Fprintf(&b, "\nRecorded %d broken-access-control hypothesis(es) in the ledger. Confirm the resource is restricted, then report with report_vulnerability and link the finding via add_hypothesis_evidence(kind=finding_ref).\n", recorded)
+	} else if len(allSensitiveShared) > 0 {
+		fmt.Fprintf(&b, "\nNo full cross-identity body match detected, but partial JSON overlap included sensitive/id field(s) (%s). Manually verify before concluding authorization is enforced.\n", strings.Join(capStringSlice(uniqueSortedStrings(allSensitiveShared), 12), ", "))
+	} else if partialMatches > 0 {
+		b.WriteString("\nNo full cross-identity access-control match detected, but partial JSON overlap was observed. Review the shared fields above before concluding authorization is enforced.\n")
 	} else {
 		b.WriteString("\nNo cross-identity access-control difference detected (lower identities were denied or returned their own content). This is evidence the endpoint enforces authorization for the tested object.\n")
 	}
@@ -484,10 +514,51 @@ func classifyAccess(baseline, other, mutationBaseline, mutationAfter *httpclient
 	case other.StatusCode == 401 || other.StatusCode == 403:
 		return "properly restricted (denied)", false, 0
 	case other.StatusCode >= 300 && other.StatusCode < 400:
+		loc := strings.TrimSpace(other.Header.Get("Location"))
+		if loc != "" && !loginRedirectRe.MatchString(loc) {
+			return fmt.Sprintf("redirected to non-auth location (%s) — verify manually", loc), false, 0.25
+		}
 		return "redirected (likely to authentication) — restricted", false, 0
 	case other.StatusCode >= 200 && other.StatusCode < 300:
 		if baseline != nil && baseline.StatusCode >= 200 && baseline.StatusCode < 300 {
-			if bodiesEquivalent(baseline.Body, other.Body) {
+			baseLogin := isHTMLLoginPage(baseline)
+			otherLogin := isHTMLLoginPage(other)
+			if otherLogin && !baseLogin {
+				return "2xx HTML login page — restricted", false, 0
+			}
+			if baseLogin && otherLogin {
+				return "both returned HTML login page — verify baseline session is not expired", false, 0
+			}
+			baseSoft, baseWhy := isSoftErrorJSON(baseline.Body)
+			otherSoft, otherWhy := isSoftErrorJSON(other.Body)
+			if otherSoft && !baseSoft {
+				return fmt.Sprintf("soft-error 2xx (%s) — restricted", otherWhy), false, 0
+			}
+			if baseSoft && otherSoft {
+				return fmt.Sprintf("both returned soft-error 2xx (%s) — not proven accessible", otherWhy), false, 0
+			}
+			if baseSoft && !otherSoft {
+				return fmt.Sprintf("2xx content while baseline returned soft-error (%s) — verify", baseWhy), false, 0.5
+			}
+			ca := string(canonicalAuthzBody(baseline.Body))
+			cb := string(canonicalAuthzBody(other.Body))
+			if emptyCanonicalBodies[ca] && emptyCanonicalBodies[cb] {
+				if mutationBaseline != nil {
+					if mutationAfter == nil {
+						return "mutation response was inaccessible to re-check — state change is not proven", false, 0
+					}
+					if mutationBaseline.StatusCode < 200 || mutationBaseline.StatusCode >= 300 ||
+						mutationAfter.StatusCode < 200 || mutationAfter.StatusCode >= 300 {
+						return "mutation result could not be verified by a GET state check", false, 0
+					}
+					if bodiesEquivalent(mutationBaseline.Body, mutationAfter.Body) {
+						return "2xx mutation but GET state check did not change — state change is not proven", false, 0
+					}
+					return "SAME successful response and GET state changed — likely broken access control", true, 0.95
+				}
+				return "both returned empty 2xx body — verify manually", false, 0.45
+			}
+			if ca == cb {
 				if mutationBaseline != nil {
 					if mutationAfter == nil {
 						return "mutation response was inaccessible to re-check — state change is not proven", false, 0
@@ -511,6 +582,190 @@ func classifyAccess(baseline, other, mutationBaseline, mutationAfter *httpclient
 	}
 }
 
+func maybeGunzipAuthz(body []byte) []byte {
+	if len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b {
+		gz, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return body
+		}
+		defer gz.Close()
+		out, err := io.ReadAll(io.LimitReader(gz, maxGunzipAuthzBytes+1))
+		if (err == nil || err == io.EOF) && len(out) <= maxGunzipAuthzBytes {
+			return out
+		}
+		return body
+	}
+	return body
+}
+
+func isHTMLLoginPage(resp *httpclient.RawResponse) bool {
+	if resp == nil {
+		return false
+	}
+	raw := maybeGunzipAuthz(resp.Body)
+	if len(raw) == 0 {
+		return false
+	}
+	if len(raw) > 16384 {
+		raw = raw[:16384]
+	}
+	text := string(raw)
+	lower := strings.ToLower(strings.TrimSpace(text))
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	isHTML := strings.Contains(ct, "html") ||
+		strings.HasPrefix(lower, "<!doctype html") ||
+		strings.HasPrefix(lower, "<html") ||
+		strings.HasPrefix(lower, "<head") ||
+		strings.HasPrefix(lower, "<body")
+	if !isHTML {
+		return false
+	}
+	if htmlLoginInputRe.MatchString(text) || htmlLoginFormRe.MatchString(text) {
+		return true
+	}
+	return htmlLoginTitleRe.MatchString(text) && htmlFormRe.MatchString(text)
+}
+
+func hasNonEmptyErrorVal(v any) bool {
+	switch val := v.(type) {
+	case bool:
+		return val
+	case string:
+		return strings.TrimSpace(val) != ""
+	case map[string]any:
+		return len(val) > 0
+	case []any:
+		return len(val) > 0
+	default:
+		return false
+	}
+}
+
+func hasNonBoilerplatePayload(obj map[string]any) bool {
+	for k, v := range obj {
+		ck := compactJSONKey(k)
+		if commonBoilerplateJSONKey[ck] || dynamicVolatileKey[ck] || softErrorMetaKeys[ck] {
+			continue
+		}
+		switch val := v.(type) {
+		case nil:
+			continue
+		case bool:
+			if !val {
+				continue
+			}
+		case string:
+			if strings.TrimSpace(val) == "" {
+				continue
+			}
+		case []any:
+			if len(val) == 0 {
+				continue
+			}
+		case map[string]any:
+			if len(val) == 0 {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func hasPIIOrPrivateJSONFields(body []byte) bool {
+	var decoded any
+	if json.Unmarshal(bytes.TrimSpace(maybeGunzipAuthz(body)), &decoded) != nil {
+		return false
+	}
+	leaves := map[string]string{}
+	flattenJSONLeaves("", decoded, leaves)
+	for k, v := range leaves {
+		if isSensitiveJSONKeyWithValue(k, v, false) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSoftErrorJSON(body []byte) (bool, string) {
+	trimmed := bytes.TrimSpace(maybeGunzipAuthz(body))
+	if len(trimmed) == 0 {
+		return false, ""
+	}
+	var obj map[string]any
+	if json.Unmarshal(trimmed, &obj) != nil || len(obj) == 0 {
+		return false, ""
+	}
+	if dataVal, ok := obj["data"]; ok && dataVal != nil {
+		switch dv := dataVal.(type) {
+		case bool:
+			if dv {
+				return false, ""
+			}
+		case string:
+			if strings.TrimSpace(dv) != "" {
+				return false, ""
+			}
+		case []any:
+			if len(dv) > 0 {
+				return false, ""
+			}
+		case map[string]any:
+			if len(dv) > 0 {
+				return false, ""
+			}
+		default:
+			return false, ""
+		}
+	}
+	if hasPIIOrPrivateJSONFields(trimmed) {
+		return false, ""
+	}
+	if errs, ok := obj["errors"].([]any); ok && len(errs) > 0 {
+		return true, "errors[]"
+	}
+	for _, bkey := range []string{"ok", "success", "authorized", "authenticated", "allowed"} {
+		if b, ok := obj[bkey].(bool); ok && !b {
+			return true, bkey + "=false"
+		}
+	}
+	if st, ok := obj["status"].(string); ok {
+		sl := strings.ToLower(strings.TrimSpace(st))
+		if softErrorStatusValues[sl] {
+			return true, "status=" + sl
+		}
+	}
+	if codeVal, ok := obj["code"]; ok {
+		switch cv := codeVal.(type) {
+		case float64:
+			if cv == 401 || cv == 403 {
+				return true, fmt.Sprintf("code=%d", int(cv))
+			}
+		case string:
+			uc := strings.ToUpper(strings.TrimSpace(cv))
+			if uc == "401" || uc == "403" || uc == "UNAUTHORIZED" || uc == "FORBIDDEN" || uc == "UNAUTHENTICATED" || uc == "ACCESS_DENIED" {
+				return true, "code=" + uc
+			}
+		}
+	}
+	if errVal, ok := obj["error"]; ok && hasNonEmptyErrorVal(errVal) {
+		if !hasNonBoilerplatePayload(obj) {
+			return true, "error field present"
+		}
+		if es, ok := errVal.(string); ok && len(obj) <= 4 && authDenialMsgRe.MatchString(es) {
+			return true, "error auth-denial"
+		}
+	}
+	if len(obj) <= 4 && !hasNonBoilerplatePayload(obj) {
+		for _, mkey := range []string{"message", "detail", "reason", "msg"} {
+			if mv, ok := obj[mkey].(string); ok && authDenialMsgRe.MatchString(mv) {
+				return true, mkey + " auth-denial"
+			}
+		}
+	}
+	return false, ""
+}
+
 // bodiesEquivalent compares canonicalized resource bodies. Dynamic JSON fields
 // and common opaque tokens are removed before comparison; it deliberately does
 // not use a loose length ratio, which caused unrelated large responses to match.
@@ -519,7 +774,7 @@ func bodiesEquivalent(a, b []byte) bool {
 }
 
 func canonicalAuthzBody(body []byte) []byte {
-	trimmed := bytes.TrimSpace(body)
+	trimmed := bytes.TrimSpace(maybeGunzipAuthz(body))
 	if len(trimmed) == 0 {
 		return []byte{}
 	}
@@ -543,7 +798,7 @@ func removeVolatileJSONFields(v any) {
 	switch value := v.(type) {
 	case map[string]any:
 		for key, child := range value {
-			compact := strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(key))
+			compact := compactJSONKey(key)
 			if dynamicVolatileKey[compact] {
 				delete(value, key)
 				continue
@@ -652,7 +907,7 @@ func isBaselineInvalidatedByMutation(baseline, pre, post *httpclient.RawResponse
 
 func sharedJSONFields(a, b []byte) (shared []string, sensitive []string) {
 	var da, db any
-	if json.Unmarshal(bytes.TrimSpace(a), &da) != nil || json.Unmarshal(bytes.TrimSpace(b), &db) != nil {
+	if json.Unmarshal(bytes.TrimSpace(maybeGunzipAuthz(a)), &da) != nil || json.Unmarshal(bytes.TrimSpace(maybeGunzipAuthz(b)), &db) != nil {
 		return nil, nil
 	}
 	fa := map[string]string{}
@@ -662,7 +917,7 @@ func sharedJSONFields(a, b []byte) (shared []string, sensitive []string) {
 	for k, va := range fa {
 		if vb, ok := fb[k]; ok && va == vb {
 			shared = append(shared, k)
-			if isSensitiveJSONKey(k) {
+			if isSensitiveJSONKeyWithValue(k, va, true) {
 				sensitive = append(sensitive, k)
 			}
 		}
@@ -707,7 +962,16 @@ func compactJSONKey(key string) string {
 	return strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(key))
 }
 
+func isGenericPublicEmail(rawVal string) bool {
+	val := strings.TrimPrefix(rawVal, "s:")
+	return genericPublicEmailRe.MatchString(strings.TrimSpace(val))
+}
+
 func isSensitiveJSONKey(dotPath string) bool {
+	return isSensitiveJSONKeyWithValue(dotPath, "", true)
+}
+
+func isSensitiveJSONKeyWithValue(dotPath, rawVal string, includeBareID bool) bool {
 	leaf := dotPath
 	if idx := strings.LastIndex(dotPath, "."); idx >= 0 {
 		leaf = dotPath[idx+1:]
@@ -717,7 +981,10 @@ func isSensitiveJSONKey(dotPath string) bool {
 	}
 	compact := compactJSONKey(leaf)
 	if compact == "id" {
-		return true
+		return includeBareID
+	}
+	if strings.Contains(compact, "email") && rawVal != "" && isGenericPublicEmail(rawVal) {
+		return false
 	}
 	for _, part := range sensitiveJSONKeyParts {
 		if strings.Contains(compact, part) {
