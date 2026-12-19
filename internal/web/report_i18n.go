@@ -41,10 +41,13 @@ var reportTranslations = map[string]map[string]string{
 		"Target":                     "目标",
 		"No target recorded":         "未记录目标",
 		"not recorded":               "未记录",
+		"Not recorded":               "未记录",
+		"In progress":                "进行中",
 		"Status":                     "状态",
 		"Risk":                       "风险",
 		"Findings":                   "发现",
 		"Started":                    "开始时间",
+		"Finished":                   "结束时间",
 		"SCAN ID":                    "扫描 ID",
 		"Autonomous AI-powered security assessment": "由 AI 驱动的自主安全评估",
 
@@ -65,7 +68,42 @@ var reportTranslations = map[string]map[string]string{
 		"Disclaimer":                     "免责声明",
 
 		// Risk / stats card labels
-		"OVERALL RISK SCORE": "总体风险评分",
+		"OVERALL RISK SCORE":    "总体风险评分",
+		"Total Vulnerabilities": "漏洞总数",
+		"Critical":              "严重",
+		"High":                  "高危",
+		"Medium":                "中危",
+		"Low":                   "低危",
+		"Info":                  "信息",
+		"CRITICAL":              "严重",
+		"HIGH":                  "高危",
+		"MEDIUM":                "中危",
+		"LOW":                   "低危",
+		"INFORMATIONAL":         "信息",
+
+		// Scan details metadata labels
+		"Duration":     "耗时",
+		"Iterations":   "迭代次数",
+		"Tool Calls":   "工具调用",
+		"Total Tokens": "总 Token 数",
+
+		// Recon list headings
+		"DNS Records":               "DNS 记录",
+		"Resolved IP Addresses":     "解析的 IP 地址",
+		"Open Ports & Services":     "开放端口与服务",
+		"Detected Technologies":     "检测到的技术栈",
+		"Observed URLs & Endpoints": "观察到的 URL 与端点",
+
+		// Vulnerability detail section headers
+		"ENDPOINT":           "端点",
+		"DESCRIPTION":        "描述",
+		"IMPACT":             "影响",
+		"TECHNICAL ANALYSIS": "技术分析",
+		"PROOF OF CONCEPT":   "概念验证",
+		"POC SCRIPT":         "PoC 脚本",
+		"EXPLOITATION PROOF": "利用证明",
+		"REMEDIATION":        "修复建议",
+		"SUGGESTED FIX":      "建议修复方案",
 
 		// Table headers
 		"FINDING":        "发现",
@@ -78,6 +116,19 @@ var reportTranslations = map[string]map[string]string{
 		"PTES PHASE":     "PTES 阶段",
 		"TESTED":         "已测试",
 		"FOUND":          "发现",
+		"NONE FOUND":     "未发现",
+
+		// OWASP Top 10 categories (display only)
+		"Broken Access Control":                      "失效的访问控制",
+		"Cryptographic Failures":                     "加密机制失效",
+		"Injection":                                  "注入",
+		"Insecure Design":                            "不安全设计",
+		"Security Misconfiguration":                  "安全配置错误",
+		"Vulnerable and Outdated Components":         "自带缺陷和过时的组件",
+		"Identification and Authentication Failures": "身份识别和身份验证错误",
+		"Software and Data Integrity Failures":       "软件和数据完整性故障",
+		"Security Logging and Monitoring Failures":   "安全日志和监控故障",
+		"Server-Side Request Forgery (SSRF)":         "服务端请求伪造 (SSRF)",
 
 		// Inline labels
 		"Method:": "方法：",

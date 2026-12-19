@@ -84,6 +84,8 @@ func sanitizeScanForPDF(s *Scan) *Scan {
 	c.Target = sanitizeForPDF(s.Target)
 	c.CompanyName = sanitizeForPDF(s.CompanyName)
 	c.Status = sanitizeForPDF(s.Status)
+	c.StartedAt = sanitizeForPDF(s.StartedAt)
+	c.FinishedAt = sanitizeForPDF(s.FinishedAt)
 
 	c.Vulns = make([]Vuln, len(s.Vulns))
 	for i, v := range s.Vulns {
@@ -189,6 +191,9 @@ func Generate(scan *Scan, opts Options) (string, error) {
 	startTime := ParseTime(scan.StartedAt)
 	endTime := ParseTime(scan.FinishedAt)
 	duration := FormatDuration(startTime, endTime)
+	if duration == "In progress" && !strings.EqualFold(strings.TrimSpace(scan.Status), "running") {
+		duration = "Not recorded"
+	}
 	brandName := BrandName(scan)
 	logoPath := opts.LogoPath
 	if len(opts.LogoData) > 0 {
@@ -986,7 +991,7 @@ func Generate(scan *Scan, opts Options) (string, error) {
 		setColor(textCol)
 		label := fmt.Sprintf("Phase %d: %s", p.Num, p.Name)
 		if p.Reason != "" {
-			label += " — " + p.Reason
+			label += " - " + sanitizeForPDF(p.Reason)
 		}
 		pdf.CellFormat(textW-9-4-52, 5, DisplayText(label, naText, 100), "", 0, "L", false, 0, "")
 		pdf.SetFont("Helvetica", "B", 7.3)
@@ -1038,21 +1043,24 @@ func Generate(scan *Scan, opts Options) (string, error) {
 		"scan activity with SIEM/log sources for use-case development and alert tuning.", "", "L", false)
 	pdf.Ln(4)
 
-	tsItems := [][2]string{
-		{"Scan Start", scan.StartedAt},
-		{"Scan End", scan.FinishedAt},
+	tsVal := func(v string) string {
+		if strings.TrimSpace(v) == "" {
+			return "Not recorded"
+		}
+		return v
 	}
+	tsItems := [][2]string{
+		{"Scan Start", tsVal(scan.StartedAt)},
+		{"Scan End", tsVal(scan.FinishedAt)},
+	}
+	// Per-finding discovery timestamps are not recorded in Vuln yet.
 	for i, v := range scan.Vulns {
 		if i >= 20 {
 			break // Limit to 20 to avoid excessive pages
 		}
-		ts := scan.StartedAt // fallback
-		if v.CVSS > 0 {
-			ts = scan.StartedAt
-		}
 		tsItems = append(tsItems, [2]string{
 			fmt.Sprintf("Vuln #%d: %s", i+1, v.Title),
-			ts,
+			"Not recorded",
 		})
 	}
 	paginatedRows(7.6, len(tsItems), border, func(ry float64, i int) {
@@ -1071,13 +1079,23 @@ func Generate(scan *Scan, opts Options) (string, error) {
 	})
 
 	// Pre-compute all vuln mappings once for the entire report.
+	owaspKey := func(raw string) string {
+		raw = strings.ToUpper(strings.TrimSpace(raw))
+		fields := strings.FieldsFunc(raw, func(r rune) bool {
+			return r == ':' || r == '-' || r == ' ' || r == '—'
+		})
+		if len(fields) > 0 {
+			return fields[0]
+		}
+		return ""
+	}
 	allMappings := make([]Mappings, len(scan.Vulns))
 	owaspCounts := make(map[string]int)
 	ptesCounts := make(map[string]int)
 	for i, v := range scan.Vulns {
 		allMappings[i] = InferMappings(v)
-		if allMappings[i].OWASP != "" {
-			owaspCounts[allMappings[i].OWASP]++
+		if key := owaspKey(allMappings[i].OWASP); key != "" {
+			owaspCounts[key]++
 		}
 		if allMappings[i].PTES != "" {
 			ptesCounts[allMappings[i].PTES]++
@@ -1246,14 +1264,15 @@ func Generate(scan *Scan, opts Options) (string, error) {
 					hx := marginX + 4
 					hy := chunkTop + 4
 					pdf.SetXY(hx, hy)
-					vulnTitle := fmt.Sprintf("#%d  %s", idx+1, v.Title)
+					origTitle := fmt.Sprintf("#%d  %s", idx+1, v.Title)
+					vulnTitle := origTitle
 					pdf.SetFont("Helvetica", "B", 11)
 					maxTitleW := cardW - 8 - 30
-					for len(vulnTitle) > 0 && pdf.GetStringWidth(vulnTitle) > maxTitleW {
+					for len([]rune(vulnTitle)) > 3 && pdf.GetStringWidth(vulnTitle) > maxTitleW-4 {
 						runes := []rune(vulnTitle)
 						vulnTitle = string(runes[:len(runes)-1])
 					}
-					if len(vulnTitle) < len(fmt.Sprintf("#%d  %s", idx+1, v.Title)) {
+					if vulnTitle != origTitle {
 						vulnTitle = strings.TrimSpace(vulnTitle) + "..."
 					}
 					setColor(white)
@@ -1318,8 +1337,8 @@ func Generate(scan *Scan, opts Options) (string, error) {
 					if m.CWEID != "" || m.OWASP != "" {
 						pdf.SetXY(hx, cy)
 						if m.CWEID != "" {
-							badgeW := pdf.GetStringWidth(m.CWEID) + 6
 							pdf.SetFont("Helvetica", "B", 7)
+							badgeW := pdf.GetStringWidth(m.CWEID) + 6
 							drawRect(pdf.GetX(), pdf.GetY(), badgeW, 5.5, palette.Muted)
 							setColor(accent)
 							pdf.CellFormat(badgeW, 5.5, m.CWEID, "", 0, "C", false, 0, "")
@@ -1332,6 +1351,8 @@ func Generate(scan *Scan, opts Options) (string, error) {
 									nameStr = string(nameRunes[:27]) + "..."
 								}
 								pdf.CellFormat(62, 5.5, nameStr, "", 0, "L", false, 0, "")
+							} else {
+								pdf.SetX(pdf.GetX() + 2)
 							}
 						}
 						if m.OWASP != "" {
@@ -1339,11 +1360,23 @@ func Generate(scan *Scan, opts Options) (string, error) {
 							if m.OWASPName != "" {
 								owaspLabel = m.OWASP + " - " + m.OWASPName
 							}
-							badgeW := pdf.GetStringWidth(owaspLabel) + 6
 							pdf.SetFont("Helvetica", "B", 7)
-							drawRect(pdf.GetX(), pdf.GetY(), badgeW, 5.5, palette.Muted)
-							setColor(accent)
-							pdf.CellFormat(badgeW, 5.5, owaspLabel, "", 0, "C", false, 0, "")
+							maxBadgeW := marginX + cardW - 4 - pdf.GetX()
+							if maxBadgeW > 12 {
+								badgeW := pdf.GetStringWidth(owaspLabel) + 6
+								if badgeW > maxBadgeW {
+									ellipsisW := pdf.GetStringWidth("...")
+									for len([]rune(owaspLabel)) > 3 && pdf.GetStringWidth(owaspLabel)+ellipsisW+6 > maxBadgeW {
+										r := []rune(owaspLabel)
+										owaspLabel = string(r[:len(r)-1])
+									}
+									owaspLabel = strings.TrimSpace(owaspLabel) + "..."
+									badgeW = maxBadgeW
+								}
+								drawRect(pdf.GetX(), pdf.GetY(), badgeW, 5.5, palette.Muted)
+								setColor(accent)
+								pdf.CellFormat(badgeW, 5.5, owaspLabel, "", 0, "C", false, 0, "")
+							}
 						}
 						cy += 6
 					}
@@ -1411,7 +1444,7 @@ func Generate(scan *Scan, opts Options) (string, error) {
 				for _, line := range lines {
 					if strings.Contains(line, "http://") || strings.Contains(line, "https://") {
 						for _, word := range strings.Fields(line) {
-							if strings.Contains(word, "http") {
+							if strings.Contains(word, "http://") || strings.Contains(word, "https://") {
 								u := ExtractURL(word)
 								if u != "" && !endpointSet[u] {
 									endpointSet[u] = true
@@ -1521,7 +1554,7 @@ https://github.com/xdendix/xalgorix`
 		}
 		paginatedTable(accent, owaspCols, len(OWASPCategories), func(row, col int) (string, [3]int) {
 			cat := OWASPCategories[row]
-			count := owaspCounts[cat.ID]
+			count := owaspCounts[owaspKey(cat.ID)]
 			has := count > 0
 			switch col {
 			case 0:
@@ -1543,7 +1576,7 @@ https://github.com/xdendix/xalgorix`
 				if has {
 					return "FOUND", red
 				}
-				return "CLEAR", accent
+				return "NONE FOUND", gray
 			}
 		})
 
@@ -1591,11 +1624,13 @@ https://github.com/xdendix/xalgorix`
 	// Mirrors the previous (*Server).generateReport behavior exactly:
 	// reportID falls back to filepath.Base(ScanDir) and finally to "scan",
 	// and the file is written to ScanDir when set, FallbackDir otherwise.
-	reportID := scan.ID
-	if strings.TrimSpace(reportID) == "" && opts.ScanDir != "" {
-		reportID = filepath.Base(opts.ScanDir)
+	reportID := filepath.Base(strings.TrimSpace(scan.ID))
+	if reportID == "" || reportID == "." || reportID == ".." || !filepath.IsLocal(reportID) || strings.ContainsAny(reportID, "/\\:\x00") {
+		if opts.ScanDir != "" {
+			reportID = filepath.Base(opts.ScanDir)
+		}
 	}
-	if strings.TrimSpace(reportID) == "" {
+	if reportID == "" || reportID == "." || reportID == ".." || !filepath.IsLocal(reportID) || strings.ContainsAny(reportID, "/\\:\x00") {
 		reportID = "scan"
 	}
 	filename := fmt.Sprintf("xalgorix_report_%s.pdf", reportID)

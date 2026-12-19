@@ -162,3 +162,47 @@ func TestEnsureCurlPoCAppendsMissingHeadersToExistingCurl(t *testing.T) {
 		t.Fatalf("existing curl was not updated with custom header: %s", got)
 	}
 }
+
+func TestEnsureCurlPoC_RedactsSensitiveHeaders(t *testing.T) {
+	headers := []string{
+		"X-Bounty-Test: xdendix-xalgorix-01",
+		"Authorization: Bearer TEST_SECRET_USER_DO_NOT_LEAK",
+	}
+
+	t.Run("generated curl", func(t *testing.T) {
+		args := map[string]string{"method": "GET"}
+		ensureCurlPoC(args, "http://127.0.0.1:5050", "/api/invoices/102", headers)
+		got := args["poc_script_code"]
+		if strings.Contains(got, "TEST_SECRET_USER_DO_NOT_LEAK") {
+			t.Fatalf("secret leaked: %s", got)
+		}
+		if !strings.Contains(got, "-H 'X-Bounty-Test: xdendix-xalgorix-01'") || !strings.Contains(got, "-H 'Authorization: ***REDACTED***'") {
+			t.Fatalf("unexpected PoC: %s", got)
+		}
+	})
+
+	t.Run("existing curl single and double quotes", func(t *testing.T) {
+		args := map[string]string{
+			"poc_script_code": `curl -sk -H 'Authorization: Bearer OTHER_SECRET' -H "Cookie: sid=a'b" 'http://127.0.0.1:5050/api/invoices/102'`,
+		}
+		ensureCurlPoC(args, "http://127.0.0.1:5050", "/api/invoices/102", headers)
+		got := args["poc_script_code"]
+		if strings.Contains(got, "OTHER_SECRET") || strings.Contains(got, "sid=a'b") {
+			t.Fatalf("existing curl secret leaked: %s", got)
+		}
+		if !strings.Contains(got, "-H 'X-Bounty-Test: xdendix-xalgorix-01'") {
+			t.Fatalf("missing attribution header: %s", got)
+		}
+	})
+
+	t.Run("non-curl script", func(t *testing.T) {
+		args := map[string]string{
+			"method":          "GET",
+			"poc_script_code": `headers = {"Authorization": "Bearer TEST_SECRET_USER_DO_NOT_LEAK"}`,
+		}
+		ensureCurlPoC(args, "http://127.0.0.1:5050", "/api/invoices/102", headers)
+		if strings.Contains(args["poc_script_code"], "TEST_SECRET_USER_DO_NOT_LEAK") {
+			t.Fatalf("python PoC secret leaked: %s", args["poc_script_code"])
+		}
+	})
+}

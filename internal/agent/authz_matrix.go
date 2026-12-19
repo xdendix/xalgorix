@@ -967,10 +967,6 @@ func isGenericPublicEmail(rawVal string) bool {
 	return genericPublicEmailRe.MatchString(strings.TrimSpace(val))
 }
 
-func isSensitiveJSONKey(dotPath string) bool {
-	return isSensitiveJSONKeyWithValue(dotPath, "", true)
-}
-
 func isSensitiveJSONKeyWithValue(dotPath, rawVal string, includeBareID bool) bool {
 	leaf := dotPath
 	if idx := strings.LastIndex(dotPath, "."); idx >= 0 {

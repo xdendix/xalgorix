@@ -8,6 +8,7 @@ import (
 	_ "image/png"  // register PNG decoder for image.Decode on uploaded logos
 	"io"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -103,7 +104,7 @@ func formatReportTimestamp(t time.Time) string {
 
 func formatReportDuration(startTime, endTime time.Time) string {
 	if startTime.IsZero() || endTime.IsZero() || endTime.Before(startTime) {
-		return "In progress"
+		return "Not recorded"
 	}
 	d := endTime.Sub(startTime).Round(time.Second)
 	if d.Hours() >= 1 {
@@ -122,6 +123,9 @@ func reportDisplayText(value string, fallback string, max int) string {
 	}
 	if max > 0 && len([]rune(value)) > max {
 		runes := []rune(value)
+		if max <= 3 {
+			return string(runes[:max])
+		}
 		return string(runes[:max-3]) + "..."
 	}
 	return value
@@ -304,7 +308,7 @@ func riskScore(vulns []VulnSummary) float64 {
 			case "low":
 				cvss = 2.5
 			default:
-				cvss = 1.0
+				cvss = 0.0
 			}
 		}
 		scores = append(scores, cvss)
@@ -371,8 +375,7 @@ var (
 
 // agentProseTypes are event types that contain natural language from the agent
 // rather than structured tool output. These are skipped during recon extraction
-// to avoid false positives (e.g., "the site uses WordPress" matching as a tech
-// detection, or "check the A record" matching as a DNS record).
+// to avoid false positives.
 var agentProseTypes = map[string]bool{
 	"agent":    true,
 	"thought":  true,
@@ -410,20 +413,20 @@ func collectReconReportSummary(events []WSEvent) reconReportSummary {
 	}
 
 	for _, evt := range events {
-		// Skip agent prose — only parse structured tool output to avoid
-		// false positives from natural language descriptions.
-		if agentProseTypes[evt.Type] {
+		// Skip agent prose and errors — keep tool_call output and structured args.
+		if agentProseTypes[evt.Type] || evt.Type == "error" {
 			continue
 		}
 
-		text := evt.Output + "\n" + evt.Error
+		text := evt.Output
 		for _, value := range evt.ToolArgs {
 			text += "\n" + value
 		}
-		// Include Content only for non-prose events (e.g., tool_call Content
-		// may contain a command summary). Agent messages are already filtered.
 		if evt.Content != "" {
 			text += "\n" + evt.Content
+		}
+		if text == "" {
+			continue
 		}
 		lower := strings.ToLower(text)
 
@@ -487,20 +490,8 @@ func addUnique(values *[]string, seen map[string]bool, value string, max int) {
 }
 
 func validIPv4(ip string) bool {
-	parts := strings.Split(ip, ".")
-	if len(parts) != 4 {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" {
-			return false
-		}
-		var n int
-		if _, err := fmt.Sscanf(part, "%d", &n); err != nil || n < 0 || n > 255 {
-			return false
-		}
-	}
-	return true
+	addr, err := netip.ParseAddr(ip)
+	return err == nil && addr.Is4()
 }
 
 // methodologyPhaseNames maps phase number to name for report display. It
@@ -547,6 +538,11 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 	startTime := parseReportTime(scan.StartedAt)
 	endTime := parseReportTime(scan.FinishedAt)
 	duration := formatReportDuration(startTime, endTime)
+	if strings.EqualFold(strings.TrimSpace(scan.Status), "running") && !startTime.IsZero() && endTime.IsZero() {
+		duration = tr("In progress")
+	} else if duration == "Not recorded" {
+		duration = tr("Not recorded")
+	}
 	brandName := reportBrandName(scan)
 	logoData, logoType := s.loadReportLogo(scan.LogoPath)
 	hasLogo := len(logoData) > 0
@@ -648,9 +644,9 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 		color [3]int
 	}{
 		{tr("Status"), strings.ToUpper(reportDisplayText(scan.Status, "unknown", 18)), coral},
-		{tr("Risk"), coverRisk, sevColor(strings.ToLower(coverRisk))},
+		{tr("Risk"), tr(coverRisk), sevColor(strings.ToLower(coverRisk))},
 		{tr("Findings"), fmt.Sprintf("%d", len(scan.Vulns)), red},
-		{tr("Started"), formatReportDate(startTime), gray},
+		{tr("Started"), tr(formatReportDate(startTime)), gray},
 	}
 	coverCardW := 42.5
 	for i, c := range coverCards {
@@ -725,12 +721,12 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 	}
 
 	cards := []statCard{
-		{"Total Vulnerabilities", fmt.Sprintf("%d", len(scan.Vulns)), coral},
-		{"Critical", fmt.Sprintf("%d", critCount), red},
-		{"High", fmt.Sprintf("%d", highCount), orange},
-		{"Medium", fmt.Sprintf("%d", medCount), amber},
-		{"Low", fmt.Sprintf("%d", lowCount), greenLow},
-		{"Info", fmt.Sprintf("%d", infoCount), cyan},
+		{tr("Total Vulnerabilities"), fmt.Sprintf("%d", len(scan.Vulns)), coral},
+		{tr("Critical"), fmt.Sprintf("%d", critCount), red},
+		{tr("High"), fmt.Sprintf("%d", highCount), orange},
+		{tr("Medium"), fmt.Sprintf("%d", medCount), amber},
+		{tr("Low"), fmt.Sprintf("%d", lowCount), greenLow},
+		{tr("Info"), fmt.Sprintf("%d", infoCount), cyan},
 	}
 
 	// Draw stat cards in 2 rows of 3
@@ -789,7 +785,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 	setColor(riskColor)
 	pdf.CellFormat(25, 10, fmt.Sprintf("%.1f", score), "", 0, "L", false, 0, "")
 	pdf.SetFont("Helvetica", "B", 14)
-	pdf.CellFormat(50, 10, label, "", 0, "L", false, 0, "")
+	pdf.CellFormat(50, 10, tr(label), "", 0, "L", false, 0, "")
 	pdf.SetY(riskY + 26)
 
 	// ── Executive Risk Narrative ──
@@ -833,14 +829,14 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 	pdf.Ln(2)
 
 	metaItems := [][2]string{
-		{"Target", scan.Target},
-		{"Status", strings.ToUpper(scan.Status)},
-		{"Duration", duration},
-		{"Iterations", fmt.Sprintf("%d", scan.Iterations)},
-		{"Tool Calls", fmt.Sprintf("%d", scan.ToolCalls)},
-		{"Total Tokens", fmt.Sprintf("%d", scan.TotalTokens)},
-		{"Started", formatReportTimestamp(startTime)},
-		{"Finished", formatReportTimestamp(endTime)},
+		{tr("Target"), scan.Target},
+		{tr("Status"), strings.ToUpper(scan.Status)},
+		{tr("Duration"), duration},
+		{tr("Iterations"), fmt.Sprintf("%d", scan.Iterations)},
+		{tr("Tool Calls"), fmt.Sprintf("%d", scan.ToolCalls)},
+		{tr("Total Tokens"), fmt.Sprintf("%d", scan.TotalTokens)},
+		{tr("Started"), tr(formatReportTimestamp(startTime))},
+		{tr("Finished"), tr(formatReportTimestamp(endTime))},
 	}
 
 	for i, m := range metaItems {
@@ -938,17 +934,25 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 		}
 		pdf.SetXY(22, rowY)
 		pdf.SetFont("Helvetica", "", 8)
+		phaseLabel := fmt.Sprintf(tr("Phase %d: %s"), p.Num, tr(p.Name))
+		if p.Reason != "" && !settled {
+			phaseLabel += " - " + strings.ReplaceAll(p.Reason, "—", "-")
+		}
+		fullPhaseLabel := phaseLabel
+		for len([]rune(phaseLabel)) > 3 && pdf.GetStringWidth(phaseLabel) > 136 {
+			r := []rune(phaseLabel)
+			phaseLabel = string(r[:len(r)-1])
+		}
+		if phaseLabel != fullPhaseLabel {
+			phaseLabel = strings.TrimSpace(phaseLabel) + "..."
+		}
 		switch {
 		case executed || blocked:
 			setColor(white)
 		default:
 			setColor(gray)
 		}
-		label := fmt.Sprintf(tr("Phase %d: %s"), p.Num, tr(p.Name))
-		if p.Reason != "" && !settled {
-			label += " — " + p.Reason
-		}
-		pdf.CellFormat(145, 7, label, "", 0, "L", false, 0, "")
+		pdf.CellFormat(140, 7, phaseLabel, "", 0, "L", false, 0, "")
 		pdf.SetFont("Helvetica", "B", 7)
 		switch {
 		case executed:
@@ -958,7 +962,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 		default:
 			setColor(gray)
 		}
-		pdf.CellFormat(25, 7, statusLabel(p.Status), "", 1, "R", false, 0, "")
+		pdf.CellFormat(35, 7, statusLabel(p.Status), "", 1, "R", false, 0, "")
 	}
 
 	// Legend
@@ -1028,11 +1032,11 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 			pdf.Ln(4)
 		}
 
-		drawReconList("DNS Records", recon.DNSRecords)
-		drawReconList("Resolved IP Addresses", recon.IPAddresses)
-		drawReconList("Open Ports & Services", recon.Ports)
-		drawReconList("Detected Technologies", recon.Technologies)
-		drawReconList("Observed URLs & Endpoints", recon.URLs)
+		drawReconList(tr("DNS Records"), recon.DNSRecords)
+		drawReconList(tr("Resolved IP Addresses"), recon.IPAddresses)
+		drawReconList(tr("Open Ports & Services"), recon.Ports)
+		drawReconList(tr("Detected Technologies"), recon.Technologies)
+		drawReconList(tr("Observed URLs & Endpoints"), recon.URLs)
 	}
 
 	// ─── BLUE TEAM TIMESTAMPS ─────────────────────────────
@@ -1056,22 +1060,24 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 		"scan activity with SIEM/log sources for use-case development and alert tuning."), "", "L", false)
 	pdf.Ln(3)
 
-	tsItems := [][2]string{
-		{tr("Scan Start"), scan.StartedAt},
-		{tr("Scan End"), scan.FinishedAt},
+	tsVal := func(v string) string {
+		if strings.TrimSpace(v) == "" {
+			return tr("Not recorded")
+		}
+		return v
 	}
-	// Add per-vulnerability discovery timestamps
+	tsItems := [][2]string{
+		{tr("Scan Start"), tsVal(scan.StartedAt)},
+		{tr("Scan End"), tsVal(scan.FinishedAt)},
+	}
+	// Per-finding discovery timestamps are not recorded in VulnSummary yet.
 	for i, v := range scan.Vulns {
 		if i >= 20 {
 			break // Limit to 20 to avoid excessive pages
 		}
-		ts := scan.StartedAt // fallback
-		if v.CVSS > 0 {
-			ts = scan.StartedAt
-		}
 		tsItems = append(tsItems, [2]string{
 			fmt.Sprintf("Vuln #%d: %s", i+1, v.Title),
-			ts,
+			tr("Not recorded"),
 		})
 	}
 
@@ -1105,8 +1111,13 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 	ptesCounts := make(map[string]int)
 	for i, v := range scan.Vulns {
 		allMappings[i] = InferVulnMappings(v)
-		if allMappings[i].OWASP != "" {
-			owaspCounts[allMappings[i].OWASP]++
+		if owasp := strings.ToUpper(strings.TrimSpace(allMappings[i].OWASP)); owasp != "" {
+			fields := strings.FieldsFunc(owasp, func(r rune) bool {
+				return r == ':' || r == '-' || r == ' ' || r == '—'
+			})
+			if len(fields) > 0 {
+				owaspCounts[fields[0]]++
+			}
 		}
 		if allMappings[i].PTES != "" {
 			ptesCounts[allMappings[i].PTES]++
@@ -1187,7 +1198,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 
 			setColor(white)
 			pdf.SetFont("Helvetica", "", 7)
-			cvssStr := "—"
+			cvssStr := "-"
 			if v.CVSS > 0 {
 				cvssStr = fmt.Sprintf("%.1f", v.CVSS)
 			}
@@ -1199,20 +1210,20 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 				cveStr = cveStr[:19] + "..."
 			}
 			if cveStr == "" {
-				cveStr = "—"
+				cveStr = "-"
 			}
 			pdf.CellFormat(40, 7, cveStr, "", 0, "L", false, 0, "")
 
 			setColor(teal)
 			cweStr := mappings.CWEID
 			if cweStr == "" {
-				cweStr = "—"
+				cweStr = "-"
 			}
 			pdf.CellFormat(18, 7, cweStr, "", 0, "L", false, 0, "")
 
 			owaspStr := mappings.OWASP
 			if owaspStr == "" {
-				owaspStr = "—"
+				owaspStr = "-"
 			}
 			pdf.CellFormat(20, 7, owaspStr, "", 1, "L", false, 0, "")
 		}
@@ -1246,14 +1257,15 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 			drawRect(10, headerY, 3, 10, sc)
 
 			// Truncate title to avoid overlapping with severity badge
-			vulnTitle := fmt.Sprintf("#%d  %s", idx+1, v.Title)
+			origTitle := fmt.Sprintf("#%d  %s", idx+1, v.Title)
+			vulnTitle := origTitle
 			pdf.SetFont("Helvetica", "B", 10)
 			maxTitleW := 150.0 // badge starts at x=170, title starts at x=16, leave 4mm gap
-			for len(vulnTitle) > 0 && pdf.GetStringWidth(vulnTitle) > maxTitleW {
+			for len([]rune(vulnTitle)) > 3 && pdf.GetStringWidth(vulnTitle) > maxTitleW-4 {
 				runes := []rune(vulnTitle)
 				vulnTitle = string(runes[:len(runes)-1])
 			}
-			if len(vulnTitle) < len(fmt.Sprintf("#%d  %s", idx+1, v.Title)) {
+			if vulnTitle != origTitle {
 				vulnTitle = strings.TrimSpace(vulnTitle) + "..."
 			}
 
@@ -1281,7 +1293,8 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 					pdf.CellFormat(0, 5, fmt.Sprintf(tr("Verified via: %s"), strings.ToUpper(v.VerificationMethod)), "", 1, "L", false, 0, "")
 				} else {
 					setColor(amber)
-					pdf.CellFormat(0, 5, fmt.Sprintf(tr("UNVERIFIED — manual review required (reported via %s)"), strings.ToUpper(v.VerificationMethod)), "", 1, "L", false, 0, "")
+					unverifiedMsg := strings.ReplaceAll(tr("UNVERIFIED — manual review required (reported via %s)"), "—", "-")
+					pdf.CellFormat(0, 5, fmt.Sprintf(unverifiedMsg, strings.ToUpper(v.VerificationMethod)), "", 1, "L", false, 0, "")
 				}
 			}
 
@@ -1334,8 +1347,8 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 				pdf.SetXY(14, meta3Y)
 				if vulnMappings.CWEID != "" {
 					// CWE badge
-					badgeW := pdf.GetStringWidth(vulnMappings.CWEID) + 6
 					pdf.SetFont("Helvetica", "B", 7)
+					badgeW := pdf.GetStringWidth(vulnMappings.CWEID) + 6
 					drawRect(pdf.GetX(), meta3Y, badgeW, 5.5, palette.muted)
 					setColor(teal)
 					pdf.CellFormat(badgeW, 5.5, vulnMappings.CWEID, "", 0, "C", false, 0, "")
@@ -1355,10 +1368,10 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 					pdf.SetXY(14, pdf.GetY())
 					owaspLabel := vulnMappings.OWASP
 					if vulnMappings.OWASPName != "" {
-						owaspLabel = vulnMappings.OWASP + " — " + vulnMappings.OWASPName
+						owaspLabel = vulnMappings.OWASP + " - " + vulnMappings.OWASPName
 					}
-					badgeW := pdf.GetStringWidth(owaspLabel) + 6
 					pdf.SetFont("Helvetica", "B", 7)
+					badgeW := pdf.GetStringWidth(owaspLabel) + 6
 					drawRect(pdf.GetX(), pdf.GetY(), badgeW, 5.5, palette.muted)
 					setColor(coral)
 					pdf.CellFormat(badgeW, 5.5, owaspLabel, "", 0, "C", false, 0, "")
@@ -1417,7 +1430,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 				pdf.SetXY(14, secY+1)
 				pdf.SetFont("Helvetica", "B", 8)
 				setColor(coral)
-				pdf.CellFormat(0, 6, sec.label, "", 0, "L", false, 0, "")
+				pdf.CellFormat(0, 6, tr(sec.label), "", 0, "L", false, 0, "")
 
 				pdf.SetY(secY + 9)
 
@@ -1481,7 +1494,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 				for _, line := range lines {
 					if strings.Contains(line, "http://") || strings.Contains(line, "https://") {
 						for _, word := range strings.Fields(line) {
-							if strings.Contains(word, "http") {
+							if strings.Contains(word, "http://") || strings.Contains(word, "https://") {
 								u := extractURL(word)
 								if u != "" && !endpointSet[u] {
 									endpointSet[u] = true
@@ -1609,7 +1622,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 			setColor(teal)
 			cweStr := mappings.CWEID
 			if cweStr == "" {
-				cweStr = "—"
+				cweStr = "-"
 			}
 			pdf.CellFormat(22, 7, cweStr, "", 0, "L", false, 0, "")
 
@@ -1617,7 +1630,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 			pdf.SetFont("Helvetica", "", 7)
 			cweName := mappings.CWEName
 			if cweName == "" {
-				cweName = "—"
+				cweName = "-"
 			}
 			if cweRunes := []rune(cweName); len(cweRunes) > 48 {
 				cweName = string(cweRunes[:45]) + "..."
@@ -1647,8 +1660,6 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 		pdf.CellFormat(190, 8, tr("OWASP Top 10 (2021) Coverage"), "", 1, "L", false, 0, "")
 		pdf.Ln(2)
 
-		// owaspCounts was pre-computed above
-
 		// Table header
 		owThY := pdf.GetY()
 		drawRect(10, owThY, 190, 8, sectionBg)
@@ -1676,7 +1687,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 			if hasFindings {
 				drawRect(10, rowY, 2, 7, red)
 			} else {
-				drawRect(10, rowY, 2, 7, teal)
+				drawRect(10, rowY, 2, 7, gray)
 			}
 
 			pdf.SetXY(12, rowY)
@@ -1694,7 +1705,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 			} else {
 				setColor(gray)
 			}
-			pdf.CellFormat(120, 7, cat.Name, "", 0, "L", false, 0, "")
+			pdf.CellFormat(120, 7, tr(cat.Name), "", 0, "L", false, 0, "")
 
 			pdf.SetFont("Helvetica", "B", 7)
 			if hasFindings {
@@ -1709,9 +1720,9 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 				setColor(gray)
 				pdf.CellFormat(20, 7, "0", "", 0, "C", false, 0, "")
 				pdf.SetFont("Helvetica", "", 6)
-				setColor(teal)
+				setColor(gray)
 				pdf.SetXY(166, rowY+1)
-				pdf.CellFormat(22, 5, "CLEAR", "", 0, "C", false, 0, "")
+				pdf.CellFormat(22, 5, tr("NONE FOUND"), "", 0, "C", false, 0, "")
 			}
 			pdf.Ln(7)
 		}
@@ -1787,7 +1798,7 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 					setColor(gray)
 					pdf.CellFormat(30, 7, "0", "", 0, "C", false, 0, "")
 					pdf.SetFont("Helvetica", "", 6)
-					pdf.CellFormat(50, 7, "—", "", 0, "C", false, 0, "")
+					pdf.CellFormat(50, 7, "-", "", 0, "C", false, 0, "")
 				}
 				pdf.Ln(7)
 			}
@@ -1795,11 +1806,13 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 	}
 
 	// Save PDF — use currentScanDir which is the actual scan directory
-	reportID := scan.ID
-	if strings.TrimSpace(reportID) == "" && s.currentScanDir != "" {
-		reportID = filepath.Base(s.currentScanDir)
+	reportID := filepath.Base(strings.TrimSpace(scan.ID))
+	if reportID == "" || reportID == "." || reportID == ".." || !filepath.IsLocal(reportID) || strings.ContainsAny(reportID, "/\\:\x00") {
+		if s.currentScanDir != "" {
+			reportID = filepath.Base(s.currentScanDir)
+		}
 	}
-	if strings.TrimSpace(reportID) == "" {
+	if reportID == "" || reportID == "." || reportID == ".." || !filepath.IsLocal(reportID) || strings.ContainsAny(reportID, "/\\:\x00") {
 		reportID = "scan"
 	}
 	filename := fmt.Sprintf("xalgorix_report_%s.pdf", reportID)
@@ -1816,21 +1829,23 @@ func (s *Server) generateReport(scan *ScanRecord) (string, error) {
 	return outPath, nil
 }
 
-// extractURL extracts a clean URL from a string
+// extractURL extracts a clean HTTP(S) URL from a string.
 func extractURL(s string) string {
-	start := strings.Index(s, "http")
+	start := strings.Index(s, "https://")
+	if idx := strings.Index(s, "http://"); idx != -1 && (start == -1 || idx < start) {
+		start = idx
+	}
 	if start == -1 {
 		return ""
 	}
-	end := len(s)
-	delimiters := []string{" ", "\"", "'", ">", "<", "|", "\n", "\r"}
-	for _, d := range delimiters {
-		if idx := strings.Index(s[start:], d); idx != -1 && start+idx < end {
-			end = start + idx
-		}
+	s = s[start:]
+	if end := strings.IndexAny(s, " \t\n\r\"'><|"); end != -1 {
+		s = s[:end]
 	}
-	url := s[start:end]
-	url = strings.TrimSpace(url)
-	url = strings.TrimRight(url, ".,;:!)]}>")
-	return url
+	s = strings.TrimRight(s, ".,;:!)]}>")
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	return s
 }

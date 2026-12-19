@@ -5,8 +5,35 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestRedactJournalJSONPreservesEscapesAndIsIdempotent(t *testing.T) {
+	data := []byte(`{"authorization":"Bearer abcdefghijklmnop","content":"quoted \"text\" \\\\path password=secretvalue123 Bearer qwertyuiopasdfgh"}`)
+	redacted := redactJournalJSON(data)
+	if !json.Valid(redacted) {
+		t.Fatalf("redaction produced invalid JSON: %s", redacted)
+	}
+	var event struct {
+		Authorization string `json:"authorization"`
+		Content       string `json:"content"`
+	}
+	if err := json.Unmarshal(redacted, &event); err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"abcdefghijklmnop", "secretvalue123", "qwertyuiopasdfgh"} {
+		if strings.Contains(string(redacted), secret) {
+			t.Errorf("redacted JSON still contains %q: %s", secret, redacted)
+		}
+	}
+	if event.Authorization != "[REDACTED]" || !strings.Contains(event.Content, `"text"`) || !strings.Contains(event.Content, `\\path`) {
+		t.Fatalf("redaction changed JSON escapes or missed the header: %+v", event)
+	}
+	if again := redactJournalJSON(redacted); string(again) != string(redacted) {
+		t.Fatalf("redaction is not idempotent: %s != %s", again, redacted)
+	}
+}
 
 func TestEventJournalMigrationPaginationAndInterruptedAppend(t *testing.T) {
 	dir := t.TempDir()

@@ -562,6 +562,24 @@ func TestTerminalState_StreamCallback(t *testing.T) {
 	}
 }
 
+func TestTerminalState_AddStreamCallbackFanout(t *testing.T) {
+	ts := NewTerminalState()
+	legacyCalls, firstCalls, secondCalls := 0, 0, 0
+	ts.SetStreamCallback(func(string) { legacyCalls++ })
+	unsubscribeFirst := ts.AddStreamCallback(func(string) { firstCalls++ })
+	ts.AddStreamCallback(func(string) { secondCalls++ })
+
+	ts.GetStreamCallback()("first")
+	unsubscribeFirst()
+	unsubscribeFirst()
+	ts.ClearStreamCallback()
+	ts.GetStreamCallback()("second")
+
+	if legacyCalls != 1 || firstCalls != 1 || secondCalls != 2 {
+		t.Fatalf("callback calls = legacy:%d first:%d second:%d; want 1,1,2", legacyCalls, firstCalls, secondCalls)
+	}
+}
+
 func TestTerminalState_KillAllClearsState(t *testing.T) {
 	ts := NewTerminalState()
 	_, cancel := context.WithCancel(context.Background())

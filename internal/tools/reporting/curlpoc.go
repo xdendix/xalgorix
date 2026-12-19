@@ -1,22 +1,5 @@
 package reporting
 
-// curlpoc.go guarantees that every finding reported against an HTTP(S) target
-// carries a copy-pasteable curl command for the affected request in its PoC
-// script, so a report reader can reproduce the request the scanner made with a
-// single line. A reviewer told us a replayable curl is the difference between
-// trusting a finding and skimming past it, and today not every finding has one.
-//
-// The command is built from the finding's own structured fields — the reported
-// HTTP method and the affected endpoint/target URL — NOT by parsing exploit
-// text out of the proof. The exact payload stays in the exploitation proof;
-// this only guarantees a replayable request skeleton pointing at it.
-//
-// It never replaces or edits a curl the agent already wrote, and it leaves
-// non-HTTP findings (source-code review with a code:// subject, raw TCP
-// services such as redis://) untouched. Consistent with the rest of this
-// package, a missing field is salvaged rather than treated as a reason to drop
-// a real finding.
-
 import (
 	"net/url"
 	"regexp"
@@ -36,10 +19,54 @@ var curlLeadingVerbRE = regexp.MustCompile(`^(?:GET|POST|PUT|PATCH|DELETE|HEAD|O
 // is shell-quoted like the URL.
 var curlBareMethodRE = regexp.MustCompile(`^[A-Z][A-Z0-9_-]*$`)
 
+const sensitiveHeaderNames = `authorization|proxy-authorization|cookie|x-api-key|x-auth-token|x-access-token|x-session-token|x-csrf-token`
+
+var (
+	sensitiveHeaderSingleRE = regexp.MustCompile(`(?i)((?:-H|--header)(?:\s+|=)'\s*(?:` + sensitiveHeaderNames + `)\s*:\s*)([^'\r\n]+)`)
+	sensitiveHeaderDoubleRE = regexp.MustCompile(`(?i)((?:-H|--header)(?:\s+|=)"\s*(?:` + sensitiveHeaderNames + `)\s*:\s*)([^"\r\n]+)`)
+)
+
+func isSensitiveHeaderName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "authorization", "proxy-authorization", "cookie",
+		"x-api-key", "x-auth-token", "x-access-token", "x-session-token", "x-csrf-token":
+		return true
+	}
+	return false
+}
+
+func redactHeader(h string) string {
+	name, _, ok := strings.Cut(h, ":")
+	if !ok || !isSensitiveHeaderName(name) {
+		return h
+	}
+	return strings.TrimSpace(name) + ": ***REDACTED***"
+}
+
+func redactPoCHeaders(poc string, headers []string) string {
+	poc = sensitiveHeaderSingleRE.ReplaceAllString(poc, "${1}***REDACTED***")
+	poc = sensitiveHeaderDoubleRE.ReplaceAllString(poc, "${1}***REDACTED***")
+	for _, h := range headers {
+		name, val, ok := strings.Cut(h, ":")
+		if !ok || !isSensitiveHeaderName(name) {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		if len(val) >= 4 {
+			poc = strings.ReplaceAll(poc, val, "***REDACTED***")
+		}
+		if _, tok, ok := strings.Cut(val, " "); ok {
+			if tok = strings.TrimSpace(tok); len(tok) >= 4 {
+				poc = strings.ReplaceAll(poc, tok, "***REDACTED***")
+			}
+		}
+	}
+	return poc
+}
+
 // ensureCurlPoC fills args["poc_script_code"] with a replayable curl command
 // for an HTTP(S) finding's affected endpoint when it does not already contain
-// one, and attaches any configured custom scan headers (e.g. Bug Bounty
-// identification headers) so the PoC complies with program rules.
+// one, attaches configured attribution headers, and redacts sensitive headers.
 func ensureCurlPoC(args map[string]string, target, endpoint string, scanHeaders ...[]string) {
 	var headers []string
 	for _, group := range scanHeaders {
@@ -54,6 +81,7 @@ func ensureCurlPoC(args map[string]string, target, endpoint string, scanHeaders 
 		if len(headers) > 0 {
 			args["poc_script_code"] = appendHeadersToExistingCurl(args["poc_script_code"], headers)
 		}
+		args["poc_script_code"] = redactPoCHeaders(args["poc_script_code"], headers)
 		return
 	}
 	reqURL, ok := affectedRequestURL(endpoint, target)
@@ -65,9 +93,6 @@ func ensureCurlPoC(args map[string]string, target, endpoint string, scanHeaders 
 	curl := "curl -sk"
 	switch {
 	case method == "HEAD":
-		// -X HEAD only renames the method: curl still waits for the body the
-		// response's Content-Length announces, so the replay fails with exit 18
-		// or hangs on a keep-alive connection. -I sends a real HEAD request.
 		curl += " -I"
 	case method != "" && method != "GET":
 		if curlBareMethodRE.MatchString(method) {
@@ -77,7 +102,7 @@ func ensureCurlPoC(args map[string]string, target, endpoint string, scanHeaders 
 		}
 	}
 	for _, h := range headers {
-		curl += " -H " + curlShellQuote(h)
+		curl += " -H " + curlShellQuote(redactHeader(h))
 	}
 	curl += " " + curlShellQuote(reqURL)
 	if method != "" && method != "GET" && method != "HEAD" {
@@ -86,7 +111,7 @@ func ensureCurlPoC(args map[string]string, target, endpoint string, scanHeaders 
 
 	block := "# Replayable request for the affected endpoint; the exact payload is in the exploitation proof.\n" + curl
 	if existing := strings.TrimSpace(args["poc_script_code"]); existing != "" {
-		block += "\n\n" + existing
+		block += "\n\n" + redactPoCHeaders(existing, headers)
 	}
 	args["poc_script_code"] = block
 }
@@ -106,7 +131,7 @@ func appendHeadersToExistingCurl(poc string, headers []string) string {
 		if strings.Contains(lower, namePrefix) {
 			continue
 		}
-		flags = append(flags, "-H "+curlShellQuote(h))
+		flags = append(flags, "-H "+curlShellQuote(redactHeader(h)))
 	}
 	if len(flags) == 0 {
 		return poc
