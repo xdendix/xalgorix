@@ -2,14 +2,36 @@ package web
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 )
 
 const scanEventJournalFile = "events.jsonl"
+
+var (
+	journalJSONKeyRe = regexp.MustCompile(`(?i)("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api[-_]?key|x-auth-token|x-access-token|x-session-token|password|passwd|client_secret|secret[_-]?key|access_token|refresh_token|auth_token|session[_-]?id|secret)"\s*:\s*")([^"\\\r\n]+)(")`)
+	journalHeaderRe  = regexp.MustCompile(`(?i)((?:authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token|x-access-token|x-session-token)\s*:\s*)([^"'\\\r\n]+)`)
+	journalBearerRe  = regexp.MustCompile(`(?i)(bearer\s+)([A-Za-z0-9._~+/=-]{8,})`)
+	journalKVRe      = regexp.MustCompile(`(?i)((?:password|passwd|client_secret|api[_-]?key|secret[_-]?key|access_token|refresh_token|auth_token|session[_-]?id)\s*[=:]\s*)([^"'\\\s,;&}\])\r\n]{8,})`)
+)
+
+func redactJournalJSON(data []byte) []byte {
+	data = journalJSONKeyRe.ReplaceAll(data, []byte(`${1}[REDACTED]${3}`))
+	data = journalHeaderRe.ReplaceAll(data, []byte(`${1}[REDACTED]`))
+	data = journalBearerRe.ReplaceAll(data, []byte(`${1}[REDACTED]`))
+	return journalKVRe.ReplaceAllFunc(data, func(m []byte) []byte {
+		sub := journalKVRe.FindSubmatch(m)
+		if len(sub) != 3 || bytes.HasPrefix(bytes.ToUpper(sub[2]), []byte("[REDACTED")) {
+			return m
+		}
+		return append(append([]byte(nil), sub[1]...), "[REDACTED]"...)
+	})
+}
 
 // A partial final line is an interrupted append, never a completed event.
 // The returned boundary permits recovery without discarding valid history.
@@ -74,7 +96,6 @@ func prepareScanEventJournal(dir string, rec *ScanRecord, reset bool) error {
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
 	defer f.Close()
-	encoder := json.NewEncoder(f)
 	total := 0
 	var writeErr error
 	writeEvent := func(event WSEvent) {
@@ -85,7 +106,20 @@ func prepareScanEventJournal(dir string, rec *ScanRecord, reset bool) error {
 		if event.EventID == "" {
 			event.EventID = fmt.Sprintf("%s:%d", rec.ID, total)
 		}
-		writeErr = encoder.Encode(event)
+		data, err := json.Marshal(event)
+		if err != nil {
+			writeErr = err
+			return
+		}
+		data = redactJournalJSON(data)
+		if _, err := f.Write(append(data, '\n')); err != nil {
+			writeErr = err
+			return
+		}
+		var clean WSEvent
+		if json.Unmarshal(data, &clean) == nil {
+			event = clean
+		}
 		tail = appendEventTail(tail, event)
 	}
 	legacy := filepath.Join(dir, "scan.json")
@@ -130,6 +164,7 @@ func appendScanEventJournal(dir string, event WSEvent) error {
 	if err != nil {
 		return err
 	}
+	data = redactJournalJSON(data)
 	f, err := os.OpenFile(filepath.Join(dir, scanEventJournalFile), os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err

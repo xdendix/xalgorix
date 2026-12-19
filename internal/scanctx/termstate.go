@@ -20,6 +20,8 @@ type TerminalState struct {
 	activeCommand string
 	activeStart   time.Time
 	streamCB      func(string)
+	streamCBs     map[uint64]func(string)
+	nextCBID      uint64
 }
 
 // NewTerminalState creates an empty terminal state.
@@ -154,9 +156,51 @@ func (ts *TerminalState) ClearStreamCallback() {
 	ts.streamCB = nil
 }
 
-// GetStreamCallback returns the current stream callback (may be nil).
+// AddStreamCallback registers a concurrent-safe callback and returns an
+// unsubscribe func that removes only this registration.
+func (ts *TerminalState) AddStreamCallback(cb func(string)) func() {
+	if cb == nil {
+		return func() {}
+	}
+	ts.mu.Lock()
+	if ts.streamCBs == nil {
+		ts.streamCBs = make(map[uint64]func(string))
+	}
+	ts.nextCBID++
+	id := ts.nextCBID
+	ts.streamCBs[id] = cb
+	ts.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			ts.mu.Lock()
+			delete(ts.streamCBs, id)
+			ts.mu.Unlock()
+		})
+	}
+}
+
+// GetStreamCallback returns the legacy callback or a fan-out wrapper over all
+// active callbacks (snapshot taken under RLock).
 func (ts *TerminalState) GetStreamCallback() func(string) {
 	ts.mu.RLock()
-	defer ts.mu.RUnlock()
-	return ts.streamCB
+	legacy := ts.streamCB
+	n := len(ts.streamCBs)
+	if n == 0 {
+		ts.mu.RUnlock()
+		return legacy
+	}
+	cbs := make([]func(string), 0, n+1)
+	if legacy != nil {
+		cbs = append(cbs, legacy)
+	}
+	for _, cb := range ts.streamCBs {
+		cbs = append(cbs, cb)
+	}
+	ts.mu.RUnlock()
+	return func(partial string) {
+		for _, cb := range cbs {
+			cb(partial)
+		}
+	}
 }

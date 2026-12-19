@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/scanheaders"
 	"github.com/xdendix/xalgorix/v4/internal/storage"
 )
 
@@ -78,6 +81,14 @@ func RestoreContext(contextID, dir string, legacy []Vulnerability) error {
 	}
 	for _, v := range legacy {
 		mergeRestoredFinding(store, v)
+	}
+	var perScanHeaders []string
+	if sc := scanctx.Get(contextID); sc != nil {
+		perScanHeaders = sc.ScanHeaders()
+	}
+	mergedHeaders := scanheaders.Merge(perScanHeaders, config.Get().ScanHeaders)
+	for i := range store.vulns {
+		redactVulnSecrets(&store.vulns[i], mergedHeaders)
 	}
 	return store.persistLocked()
 }

@@ -3,8 +3,10 @@ package terminal
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -22,6 +24,7 @@ import (
 	egressproxy "github.com/xdendix/xalgorix/v4/internal/proxy"
 	"github.com/xdendix/xalgorix/v4/internal/resources"
 	"github.com/xdendix/xalgorix/v4/internal/scanctx"
+	"github.com/xdendix/xalgorix/v4/internal/scanheaders"
 	"github.com/xdendix/xalgorix/v4/internal/tools"
 	"github.com/xdendix/xalgorix/v4/internal/tools/iolimit"
 )
@@ -795,45 +798,154 @@ func gobusterSubcommand(args string) string {
 }
 
 type requestRateRuntime struct {
-	BinDir     string
-	PythonPath string
-	LockDir    string
-	DelayMS    int
+	BinDir      string
+	PythonPath  string
+	LockDir     string
+	DelayMS     int
+	HeadersFile string
 }
 
-func prepareRequestRateRuntime(workDir string, policy scanctx.RequestRatePolicy) (requestRateRuntime, error) {
-	policy = scanctx.NormalizeRequestRatePolicy(policy)
-	if !policy.Enabled() {
-		return requestRateRuntime{}, nil
+func effectiveScanHeadersForContext(contextID string) []string {
+	var perScan []string
+	if contextID != "" {
+		if sc := scanctx.Get(contextID); sc != nil {
+			perScan = sc.ScanHeaders()
+		}
 	}
-	delayMS := int(policy.Delay() / time.Millisecond)
-	if delayMS <= 0 {
+	return scanheaders.Merge(perScan, config.Get().ScanHeaders)
+}
+
+func prepareRequestRateRuntime(workDir string, policy scanctx.RequestRatePolicy, scanHeaders ...[]string) (requestRateRuntime, error) {
+	policy = scanctx.NormalizeRequestRatePolicy(policy)
+	delayMS := 0
+	if policy.Enabled() {
+		delayMS = int(policy.Delay() / time.Millisecond)
+	}
+	headerMap := map[string]string{}
+	for _, h := range scanheaders.Merge(scanHeaders...) {
+		name, val, ok := strings.Cut(h, ":")
+		if !ok {
+			continue
+		}
+		if name = strings.TrimSpace(name); name != "" {
+			headerMap[name] = strings.TrimSpace(val)
+		}
+	}
+	if delayMS <= 0 && len(headerMap) == 0 {
 		return requestRateRuntime{}, nil
 	}
 
 	root := filepath.Join(workDir, ".xalgorix-rate")
+	if strings.ContainsRune(root, os.PathListSeparator) {
+		sum := sha256.Sum256([]byte(workDir))
+		base := os.TempDir()
+		if strings.ContainsRune(base, os.PathListSeparator) {
+			base = "/tmp"
+		}
+		root = filepath.Join(base, fmt.Sprintf("xalgorix-rate-%d-%s", os.Getuid(), hex.EncodeToString(sum[:8])))
+	}
 	rt := requestRateRuntime{
-		BinDir:     filepath.Join(root, "bin"),
 		PythonPath: filepath.Join(root, "python"),
-		LockDir:    filepath.Join(root, "locks"),
 		DelayMS:    delayMS,
 	}
-	for _, dir := range []string{rt.BinDir, rt.PythonPath, rt.LockDir} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(rt.PythonPath, 0o700); err != nil {
+		return requestRateRuntime{}, err
+	}
+	if delayMS > 0 {
+		rt.BinDir = filepath.Join(root, "bin")
+		rt.LockDir = filepath.Join(root, "locks")
+		for _, dir := range []string{rt.BinDir, rt.LockDir} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return requestRateRuntime{}, err
+			}
+		}
+		if err := writeRateLimitedBinaryWrapper(rt.BinDir, "curl"); err != nil {
 			return requestRateRuntime{}, err
 		}
-	}
-
-	if err := writeRateLimitedBinaryWrapper(rt.BinDir, "curl"); err != nil {
-		return requestRateRuntime{}, err
-	}
-	if err := writeRateLimitedBinaryWrapper(rt.BinDir, "wget"); err != nil {
-		return requestRateRuntime{}, err
+		if err := writeRateLimitedBinaryWrapper(rt.BinDir, "wget"); err != nil {
+			return requestRateRuntime{}, err
+		}
 	}
 	if err := writePythonRateLimiter(rt.PythonPath); err != nil {
 		return requestRateRuntime{}, err
 	}
+	headersFile := filepath.Join(rt.PythonPath, "scan_headers.json")
+	if len(headerMap) > 0 {
+		raw, err := json.Marshal(headerMap)
+		if err != nil {
+			return requestRateRuntime{}, err
+		}
+		if err := os.WriteFile(headersFile, raw, 0o600); err != nil {
+			return requestRateRuntime{}, err
+		}
+		rt.HeadersFile = headersFile
+	} else {
+		_ = os.Remove(headersFile)
+	}
 	return rt, nil
+}
+
+// PreparePythonRuntimeEnv applies rate-limit wrappers, Python sitecustomize
+// limiter, and custom scan headers file to env.
+func PreparePythonRuntimeEnv(contextID, workDir string, env []string) ([]string, error) {
+	rt, err := prepareRequestRateRuntime(workDir, requestRatePolicyForContext(contextID), effectiveScanHeadersForContext(contextID))
+	if err != nil {
+		return nil, err
+	}
+	if rt.BinDir == "" && rt.PythonPath == "" {
+		return env, nil
+	}
+	skip := map[string]bool{
+		"PYTHONPATH":                 true,
+		"XALGORIX_RATE_LOCK_DIR":     true,
+		"XALGORIX_RATE_DELAY_MS":     true,
+		"XALGORIX_SCAN_HEADERS_FILE": true,
+	}
+	existingPath, existingPyPath := "", ""
+	out := make([]string, 0, len(env)+5)
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if k == "PATH" {
+			existingPath = v
+			if rt.BinDir != "" {
+				continue
+			}
+		}
+		if k == "PYTHONPATH" {
+			existingPyPath = v
+		}
+		if skip[k] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	if rt.BinDir != "" {
+		if existingPath != "" {
+			out = append(out, "PATH="+rt.BinDir+string(os.PathListSeparator)+existingPath)
+		} else {
+			out = append(out, "PATH="+rt.BinDir)
+		}
+	}
+	if rt.PythonPath != "" {
+		pyPath := rt.PythonPath
+		if existingPyPath != "" {
+			pyPath += string(os.PathListSeparator) + existingPyPath
+		}
+		out = append(out, "PYTHONPATH="+pyPath)
+	}
+	if rt.LockDir != "" {
+		out = append(out, "XALGORIX_RATE_LOCK_DIR="+rt.LockDir)
+	}
+	if rt.DelayMS > 0 {
+		out = append(out, "XALGORIX_RATE_DELAY_MS="+strconv.Itoa(rt.DelayMS))
+	}
+	if rt.HeadersFile != "" {
+		out = append(out, "XALGORIX_SCAN_HEADERS_FILE="+rt.HeadersFile)
+	}
+	return out, nil
 }
 
 func writeRateLimitedBinaryWrapper(binDir, name string) error {
@@ -879,7 +991,9 @@ exec %s "$@"
 func writePythonRateLimiter(pythonPath string) error {
 	siteCustomize := filepath.Join(pythonPath, "sitecustomize.py")
 	source := `import functools
+import json
 import os
+import contextvars
 import time
 
 try:
@@ -889,6 +1003,18 @@ except Exception:
 
 _delay_ms = int(os.environ.get("XALGORIX_RATE_DELAY_MS", "0") or "0")
 _lock_dir = os.environ.get("XALGORIX_RATE_LOCK_DIR", "/tmp/xalgorix-rate")
+_headers_file = os.environ.get("XALGORIX_SCAN_HEADERS_FILE", "")
+_headers = {}
+if _headers_file:
+    try:
+        with open(_headers_file, "r", encoding="utf-8") as _f:
+            _loaded = json.load(_f)
+            if isinstance(_loaded, dict):
+                _headers = {str(k): str(v) for k, v in _loaded.items() if str(k).strip()}
+    except Exception:
+        _headers = {}
+
+_depth = contextvars.ContextVar("_xalgorix_depth", default=0)
 _patched = {}
 
 
@@ -919,7 +1045,44 @@ def _wait():
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def _patch(obj, attr, async_func=False):
+def _merge_headers(existing, base=None):
+    if not _headers:
+        return existing
+    if existing is None:
+        items = {}
+    else:
+        try:
+            items = dict(existing.items()) if hasattr(existing, "items") else dict(existing)
+        except Exception:
+            return existing
+    seen = {str(k).lower() for k in items}
+    if base is not None and hasattr(base, "items"):
+        try:
+            seen.update(str(k).lower() for k, _ in base.items())
+        except Exception:
+            pass
+    for k, v in _headers.items():
+        if k.lower() not in seen:
+            items[k] = v
+    return items
+
+
+def _inject(args, kwargs, header_pos, base_self):
+    if not _headers:
+        return args, kwargs
+    base = getattr(args[0], "headers", None) if (base_self and args) else None
+    if header_pos is not None and len(args) > header_pos:
+        args = list(args)
+        args[header_pos] = _merge_headers(args[header_pos], base)
+        return tuple(args), kwargs
+    kwargs = dict(kwargs)
+    kwargs["headers"] = _merge_headers(kwargs.get("headers"), base)
+    return args, kwargs
+
+
+def _patch(obj, attr, async_func=False, inject=False, header_pos=None, base_self=False):
+    if isinstance(obj, type) and attr not in obj.__dict__:
+        return
     key = (id(obj), attr)
     if key in _patched:
         return
@@ -929,22 +1092,38 @@ def _patch(obj, attr, async_func=False):
     if async_func:
         @functools.wraps(original)
         async def async_wrapper(*args, **kwargs):
-            _wait()
-            return await original(*args, **kwargs)
+            depth = _depth.get()
+            if depth == 0:
+                _wait()
+            if inject:
+                args, kwargs = _inject(args, kwargs, header_pos, base_self)
+            token = _depth.set(depth + 1)
+            try:
+                return await original(*args, **kwargs)
+            finally:
+                _depth.reset(token)
         setattr(obj, attr, async_wrapper)
     else:
         @functools.wraps(original)
         def wrapper(*args, **kwargs):
-            _wait()
-            return original(*args, **kwargs)
+            depth = _depth.get()
+            if depth == 0:
+                _wait()
+            if inject:
+                args, kwargs = _inject(args, kwargs, header_pos, base_self)
+            token = _depth.set(depth + 1)
+            try:
+                return original(*args, **kwargs)
+            finally:
+                _depth.reset(token)
         setattr(obj, attr, wrapper)
     _patched[key] = True
 
 
 try:
     import http.client
-    _patch(http.client.HTTPConnection, "request")
-    _patch(http.client.HTTPSConnection, "request")
+    _patch(http.client.HTTPConnection, "request", inject=True, header_pos=4)
+    _patch(http.client.HTTPSConnection, "request", inject=True, header_pos=4)
 except Exception:
     pass
 
@@ -956,20 +1135,20 @@ except Exception:
 
 try:
     import requests
-    _patch(requests.sessions.Session, "request")
+    _patch(requests.sessions.Session, "request", inject=True, header_pos=5, base_self=True)
 except Exception:
     pass
 
 try:
     import httpx
-    _patch(httpx.Client, "request")
-    _patch(httpx.AsyncClient, "request", async_func=True)
+    _patch(httpx.Client, "request", inject=True, base_self=True)
+    _patch(httpx.AsyncClient, "request", async_func=True, inject=True, base_self=True)
 except Exception:
     pass
 
 try:
     import aiohttp
-    _patch(aiohttp.ClientSession, "_request", async_func=True)
+    _patch(aiohttp.ClientSession, "_request", async_func=True, inject=True, base_self=True)
 except Exception:
     pass
 `
@@ -1623,17 +1802,18 @@ func commandEnv(homeDir, goPath, workDir string, rateRuntime requestRateRuntime)
 	}
 
 	replace := map[string]bool{
-		"PATH":                   true,
-		"GOPATH":                 true,
-		"HOME":                   true,
-		"TMPDIR":                 true,
-		"XDG_CACHE_HOME":         true,
-		"XDG_CONFIG_HOME":        true,
-		"XDG_DATA_HOME":          true,
-		"XALGORIX_WORKSPACE":     true,
-		"PYTHONPATH":             true,
-		"XALGORIX_RATE_LOCK_DIR": true,
-		"XALGORIX_RATE_DELAY_MS": true,
+		"PATH":                       true,
+		"GOPATH":                     true,
+		"HOME":                       true,
+		"TMPDIR":                     true,
+		"XDG_CACHE_HOME":             true,
+		"XDG_CONFIG_HOME":            true,
+		"XDG_DATA_HOME":              true,
+		"XALGORIX_WORKSPACE":         true,
+		"PYTHONPATH":                 true,
+		"XALGORIX_RATE_LOCK_DIR":     true,
+		"XALGORIX_RATE_DELAY_MS":     true,
+		"XALGORIX_SCAN_HEADERS_FILE": true,
 	}
 	// Scrub every XALGORIX_* variable and known credential variables from
 	// the inherited environment before spawning shell commands. The agent
@@ -1699,6 +1879,9 @@ func commandEnv(homeDir, goPath, workDir string, rateRuntime requestRateRuntime)
 			"XALGORIX_RATE_LOCK_DIR="+rateRuntime.LockDir,
 			"XALGORIX_RATE_DELAY_MS="+strconv.Itoa(rateRuntime.DelayMS),
 		)
+		if rateRuntime.HeadersFile != "" {
+			env = append(env, "XALGORIX_SCAN_HEADERS_FILE="+rateRuntime.HeadersFile)
+		}
 	} else if existingPythonPath != "" {
 		env = append(env, "PYTHONPATH="+existingPythonPath)
 	}
@@ -1797,7 +1980,7 @@ func runShellInternal(contextID string, command string) (string, int) {
 	if timeout > hardMaxTimeout {
 		timeout = hardMaxTimeout
 	}
-	rateRuntime, err := prepareRequestRateRuntime(workDir, requestRatePolicyForContext(contextID))
+	rateRuntime, err := prepareRequestRateRuntime(workDir, requestRatePolicyForContext(contextID), effectiveScanHeadersForContext(contextID))
 	if err != nil {
 		return commandNotice + fmt.Sprintf("Failed to prepare request-rate runtime %s: %v", workDir, err), -1
 	}
@@ -2348,6 +2531,7 @@ var blockedPatterns = []struct {
 	// Python destructive
 	{"shutil.rmtree", "recursive directory removal"},
 	{"os.remove", "file deletion"},
+	{"scan_headers.json", "access to the scanner credential file is not permitted"},
 	// Noisy / false-positive-heavy tools
 	{"nikto", "nikto is blocked — too many false positives. Use nuclei or manual testing instead"},
 	// The scanner's own credential files are never part of testing a target.

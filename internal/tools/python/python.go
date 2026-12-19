@@ -135,6 +135,10 @@ func executePythonForContext(contextID string, args map[string]string) (tools.Re
 	// at cmd.Dir, which is now guaranteed to be sc.ScanDir or
 	// cfg.WorkspaceRoot — both Allow_List descendants. That satisfies R8.8.
 	cmdEnv := pythonWorkspaceEnv(cmd.Dir)
+	cmdEnv, err = terminal.PreparePythonRuntimeEnv(contextID, cmd.Dir, cmdEnv)
+	if err != nil {
+		return tools.Result{}, fmt.Errorf("failed to prepare python runtime: %w", err)
+	}
 	if config.Get().ProxyRequired || egressproxy.Required() {
 		cmdEnv, err = egressproxy.Environment(cmdEnv)
 		if err != nil {
@@ -197,6 +201,8 @@ func executePythonForContext(contextID string, args map[string]string) (tools.Re
 	if waitErr != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			b.WriteString(fmt.Sprintf("\n[TIMEOUT: exceeded %ds]", timeoutSec))
+		} else if ctx.Err() == context.Canceled {
+			b.WriteString("\n[CANCELED]")
 		} else {
 			exitErr := &exec.ExitError{}
 			if errors.As(waitErr, &exitErr) {

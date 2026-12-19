@@ -1613,24 +1613,31 @@ func (a *Agent) executeToolAsync(toolName string, toolArgs map[string]string) (r
 	defer safe.Recover("agent.tool_exec", a.scanCtx.ID, &returnErr)
 
 	// Set up streaming callback for terminal commands
-	var lastPartialOutput string
-	a.scanCtx.Terminal.SetStreamCallback(func(partial string) {
+	var (
+		partialMu         sync.Mutex
+		lastPartialOutput string
+	)
+	unsub := a.scanCtx.Terminal.AddStreamCallback(func(partial string) {
 		a.touchActivity()
-		// Only emit if output changed
-		if partial != lastPartialOutput {
-			lastPartialOutput = partial
-			// Trim to last 500 chars for the UI
-			preview := partial
-			if len(preview) > 500 {
-				preview = "..." + preview[len(preview)-500:]
-			}
-			a.emit(Event{
-				Type:    "message",
-				Content: fmt.Sprintf("⏳ [%s] partial output:\n%s", toolName, preview),
-			})
+		partialMu.Lock()
+		if partial == lastPartialOutput {
+			partialMu.Unlock()
+			return
 		}
+		lastPartialOutput = partial
+		partialMu.Unlock()
+
+		// Trim to last 500 chars for the UI
+		preview := partial
+		if len(preview) > 500 {
+			preview = "..." + preview[len(preview)-500:]
+		}
+		a.emit(Event{
+			Type:    "message",
+			Content: fmt.Sprintf("⏳ [%s] partial output:\n%s", toolName, preview),
+		})
 	})
-	defer a.scanCtx.Terminal.ClearStreamCallback()
+	defer unsub()
 
 	// Execute in goroutine with panic recovery.
 	//
@@ -1851,16 +1858,12 @@ func (a *Agent) Run(targets []string, instruction string) {
 	// agent. Discovery and delegated specialists already run compact prompts.
 	a.systemPromptCoreOnly = a.cfg != nil && a.cfg.SystemPromptCoreOnly && !a.discoveryMode && a.delegatedAgentID == ""
 	systemPrompt := a.buildSystemPrompt(targets, instruction, ratePolicy)
+	userMsg := a.buildInitialUserMessage(targets, instruction)
+	a.msgMu.Lock()
 	a.messages = []llm.Message{
 		{Role: "system", Content: systemPrompt},
+		{Role: "user", Content: userMsg},
 	}
-	if a.systemPromptCoreOnly {
-		a.coreSystemPrompt = a.buildCoreSystemPrompt(targets, instruction, ratePolicy)
-	}
-
-	userMsg := a.buildInitialUserMessage(targets, instruction)
-	a.messages = append(a.messages, llm.Message{Role: "user", Content: userMsg})
-
 	// Inject the seeded attack surface (from OpenAPI/HAR/Postman context) as a
 	// high-priority follow-up so the agent tests the target's REAL endpoints
 	// instead of relying solely on crawl-based discovery.
@@ -1869,6 +1872,10 @@ func (a *Agent) Run(targets []string, instruction string) {
 	}
 	if a.resumeBriefing != "" {
 		a.messages = append(a.messages, llm.Message{Role: "user", Content: a.resumeBriefing})
+	}
+	a.msgMu.Unlock()
+	if a.systemPromptCoreOnly {
+		a.coreSystemPrompt = a.buildCoreSystemPrompt(targets, instruction, ratePolicy)
 	}
 
 	// Initialize scan state for hooks (replaces 17+ local tracking variables)
@@ -1952,6 +1959,7 @@ func (a *Agent) Run(targets []string, instruction string) {
 
 	// Running total of tool calls, for the optional resource budget.
 	toolCallsTotal := 0
+	var nextTemp *float64
 
 	iter := a.initialIter
 	for ; (a.scanBudget != nil || a.maxIter == 0 || iter < a.maxIter) && !a.stopped.Load() && (a.ctx == nil || a.ctx.Err() == nil); iter++ {
@@ -2078,8 +2086,14 @@ func (a *Agent) Run(targets []string, instruction string) {
 		// Adaptive Temperature Control:
 		// Default to TempScanner (0.0) for 100% deterministic, consistent scan behavior.
 		// Dynamically boost to 0.2 when stuck or retrying failed calls to allow creative payload variation.
+		// Respect per-role nextTemp set by the previous tool call when not in recovery (or for TempValidator).
 		scannerTemp := scannerTemperatureFor(a.state)
-		a.client.SetTemperature(&scannerTemp)
+		if nextTemp != nil && (scannerTemp == 0 || nextTemp == TempValidator) {
+			a.client.SetTemperature(nextTemp)
+		} else {
+			a.client.SetTemperature(&scannerTemp)
+		}
+		nextTemp = nil
 
 		category := reasoningRequestCategory(a.state)
 
@@ -2136,7 +2150,10 @@ func (a *Agent) Run(targets []string, instruction string) {
 				// Context window overflow: force-prune messages so the next
 				// attempt has a smaller payload. Don't count this as a
 				// consecutive error — it's recoverable via pruning.
-				a.emit(Event{Type: "error", Content: fmt.Sprintf("⚠️ Context window overflow — force-pruning message history (%d messages)", len(a.messages)), TotalTokens: tokenCount()})
+				a.msgMu.Lock()
+				msgCount := len(a.messages)
+				a.msgMu.Unlock()
+				a.emit(Event{Type: "error", Content: fmt.Sprintf("⚠️ Context window overflow — force-pruning message history (%d messages)", msgCount), TotalTokens: tokenCount()})
 				a.forcePruneMessages()
 				a.state.ConsecutiveErrors-- // don't penalize for recoverable overflow
 				if a.state.ConsecutiveErrors < 0 {
@@ -2428,6 +2445,9 @@ func (a *Agent) Run(targets []string, instruction string) {
 			toolCalls = toolCalls[:allowedCalls]
 		}
 		toolCallsTotal += allowedCalls
+		if allowedCalls == 0 && requestedCalls > 0 {
+			continue
+		}
 
 		// ── Persist the assistant turn ──
 		// When tool calls were parsed OR recovered, store a CANONICAL rendering
@@ -2496,7 +2516,7 @@ func (a *Agent) Run(targets []string, instruction string) {
 				resetNudge := a.protocolResetNudge(noToolResult.Nudge)
 				a.msgMu.Lock()
 				if len(a.messages) > 0 && a.messages[0].Role == "system" {
-					a.messages = append(a.messages[:0:1], llm.Message{Role: "user", Content: resetNudge})
+					a.messages = append(a.messages[:1:1], llm.Message{Role: "user", Content: resetNudge})
 				} else {
 					a.messages = []llm.Message{{Role: "user", Content: resetNudge}}
 				}
@@ -2723,7 +2743,7 @@ func (a *Agent) Run(targets []string, instruction string) {
 					a.appendToolOutcome(tc, rejectMsg)
 					// Finish was rejected — switch to validator temperature (0.0)
 					// for deterministic re-verification of coverage gaps
-					a.client.SetTemperature(TempValidator)
+					nextTemp = TempValidator
 					continue
 				}
 				content := result.Output
@@ -2771,13 +2791,13 @@ func (a *Agent) Run(targets []string, instruction string) {
 			switch tc.Name {
 			case "report_vulnerability":
 				// Next response will write/refine a vulnerability report
-				a.client.SetTemperature(TempReporter)
+				nextTemp = TempReporter
 			case "add_note", "read_notes":
 				// Next response involves analysis/reasoning about findings
-				a.client.SetTemperature(TempReasoner)
+				nextTemp = TempReasoner
 			default:
 				// Default scanning temperature for all other tools
-				a.client.SetTemperature(TempScanner)
+				nextTemp = TempScanner
 			}
 		}
 		// Prune message history to prevent context window overflow — but only
@@ -2983,6 +3003,9 @@ func credentialsInURL(raw string) []string {
 		return nil
 	}
 	rest := raw[i+3:]
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
 	at := strings.Index(rest, "@")
 	if at < 0 {
 		return nil
@@ -3143,6 +3166,33 @@ func (a *Agent) prepareScanEnvironment() {
 	for _, v := range httpclient.ParseAuthHeaders(a.targetAuthB) {
 		if len(strings.TrimSpace(v)) >= 4 {
 			a.secretValues = append(a.secretValues, v)
+		}
+	}
+	// Redact sensitive custom scan header values (keep attribution headers like X-Bounty-Test).
+	var globalHeaders []string
+	if a.cfg != nil {
+		globalHeaders = a.cfg.ScanHeaders
+	}
+	for _, h := range append(append([]string(nil), a.scanCtx.ScanHeaders()...), globalHeaders...) {
+		name, val, ok := strings.Cut(h, ":")
+		if !ok {
+			continue
+		}
+		n := strings.ToLower(strings.TrimSpace(name))
+		val = strings.TrimSpace(val)
+		switch n {
+		case "authorization", "proxy-authorization", "cookie",
+			"x-api-key", "x-auth-token", "x-access-token", "x-session-token", "x-csrf-token":
+			if len(val) >= 4 {
+				a.secretValues = append(a.secretValues, val)
+			}
+			if n == "authorization" || n == "proxy-authorization" {
+				if _, tok, ok := strings.Cut(val, " "); ok {
+					if tok = strings.TrimSpace(tok); len(tok) >= 4 {
+						a.secretValues = append(a.secretValues, tok)
+					}
+				}
+			}
 		}
 	}
 	// Whitebox source (git clone / local path). Resolve once per scan context.

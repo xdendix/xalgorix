@@ -8,13 +8,14 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	oobsrv "github.com/xdendix/xalgorix/v4/internal/oob"
 	"github.com/xdendix/xalgorix/v4/internal/config"
+	oobsrv "github.com/xdendix/xalgorix/v4/internal/oob"
 	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 	"github.com/xdendix/xalgorix/v4/internal/scanheaders"
 	"github.com/xdendix/xalgorix/v4/internal/tools"
@@ -27,6 +28,9 @@ var sleepMagnitudeRe = regexp.MustCompile(`(?:sleep|pg_sleep|delay)\s*[('"\[:\s]
 var cveIDRe = regexp.MustCompile(`(?i)\bCVE-[0-9]{4}-[0-9]{4,7}\b`)
 var provedRequestRE = regexp.MustCompile(`(?im)^\s*(?:vulnerable path|exploit(?: request)?|probe(?: request)?)\s*:\s*(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(\S+)`)
 var standaloneSQLiRe = regexp.MustCompile(`(?:^|[^a-z0-9])sqli(?:$|[^a-z0-9])`)
+var sensitiveHeaderValRe = regexp.MustCompile(`(?i)\b((?:authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token|x-access-token)\s*:\s*)([^"'\r\n]+)`)
+var bearerTokenRe = regexp.MustCompile(`(?i)\b(bearer\s+)([A-Za-z0-9._~+/=-]{8,})`)
+var kvSecretValRe = regexp.MustCompile(`(?i)(["']?(?:password|passwd|client_secret|api[_-]?key|secret[_-]?key|access_token|refresh_token|auth_token|session[_-]?id|secret)["']?\s*[:=]\s*["']?)([^"'\s,;&}\])\r\n]{8,})`)
 
 // standaloneRCERe matches the "rce" acronym only as a whole word. A bare
 // strings.Contains(lower, "rce") also fires inside "resource", "source",
@@ -652,8 +656,17 @@ If you cannot exploit it, downgrade severity to 'info' and report as information
 	// its vector. Normalize only unsupported impact metrics, then compute the
 	// authoritative base score and severity directly from a valid CVSS v3 vector.
 	// The original severity is retained for the audit/output trail below.
+	var perScanHeaders []string
+	if contextID != "" {
+		if sc := scanctx.Get(contextID); sc != nil {
+			perScanHeaders = sc.ScanHeaders()
+		}
+	}
+	mergedHeaders := scanheaders.Merge(perScanHeaders, config.Get().ScanHeaders)
+
 	claimSeverity := severity
-	cvssFix := reconcileCVSS(args["cvss_vector"], args["cvss"], severity, proof)
+	authRequired := requiresLowPrivilege(cls, method, title, args["description"], proof, mergedHeaders)
+	cvssFix := reconcileCVSSWithAuth(args["cvss_vector"], args["cvss"], severity, proof, authRequired)
 	cvssOriginalSeverity := ""
 	if cvssFix.Valid {
 		args["cvss_vector"] = cvssFix.Vector
@@ -890,13 +903,6 @@ If you cannot exploit it, downgrade severity to 'info' and report as information
 
 	// Guarantee a replayable curl command in the PoC for any HTTP(S) finding
 	// that doesn't already have one, built from the reported method + endpoint.
-	var perScanHeaders []string
-	if contextID != "" {
-		if sc := scanctx.Get(contextID); sc != nil {
-			perScanHeaders = sc.ScanHeaders()
-		}
-	}
-	mergedHeaders := scanheaders.Merge(perScanHeaders, config.Get().ScanHeaders)
 	ensureCurlPoC(args, target, endpoint, mergedHeaders)
 
 	vuln := Vulnerability{
@@ -925,6 +931,8 @@ If you cannot exploit it, downgrade severity to 'info' and report as information
 		Fix:                strings.TrimSpace(args["fix"]),
 		Timestamp:          time.Now().Format(time.RFC3339),
 	}
+
+	redactVulnSecrets(&vuln, mergedHeaders)
 
 	store = getStoreByID(contextID) // re-resolve in case of race
 	store.mu.Lock()
@@ -1645,7 +1653,11 @@ func scoreCVSSBaseVector(vector parsedCVSSBaseVector) float64 {
 
 	var impact float64
 	if vector.metrics["S"] == "C" {
-		impact = 7.52*(impactSubScore-0.029) - 3.25*math.Pow(impactSubScore-0.02, 15)
+		if vector.parts[0] == "CVSS:3.1" {
+			impact = 7.52*(impactSubScore-0.029) - 3.25*math.Pow(impactSubScore*0.97-0.02, 13)
+		} else {
+			impact = 7.52*(impactSubScore-0.029) - 3.25*math.Pow(impactSubScore-0.02, 15)
+		}
 	} else {
 		impact = 6.42 * impactSubScore
 	}
@@ -1680,6 +1692,10 @@ type cvssReconciliation struct {
 // integrity/availability claims. The vector-derived score is authoritative,
 // preventing combinations such as C:H/I:N/A:N being persisted as 9.8 Critical.
 func reconcileCVSS(vector, scoreText, severity, proof string) cvssReconciliation {
+	return reconcileCVSSWithAuth(vector, scoreText, severity, proof, false)
+}
+
+func reconcileCVSSWithAuth(vector, scoreText, severity, proof string, authRequired bool) cvssReconciliation {
 	parsed, ok := parseCVSSBaseVector(vector)
 	if !ok {
 		return cvssReconciliation{}
@@ -1689,6 +1705,10 @@ func reconcileCVSS(vector, scoreText, severity, proof string) cvssReconciliation
 		Valid:            true,
 		OriginalVector:   strings.TrimSpace(vector),
 		OriginalSeverity: strings.ToLower(strings.TrimSpace(severity)),
+	}
+	if authRequired && parsed.metrics["PR"] == "N" {
+		parsed.set("PR", "L")
+		r.ImpactChanges = append(r.ImpactChanges, "PR:N → PR:L")
 	}
 	if parsed.metrics["I"] == "H" && !hasHighIntegrityProof(proof) {
 		normalized := "N"
@@ -1721,6 +1741,119 @@ func reconcileCVSS(vector, scoreText, severity, proof string) cvssReconciliation
 	r.SeverityChanged = r.Severity != r.OriginalSeverity
 	r.Changed = r.VectorChanged || r.ScoreChanged || r.SeverityChanged
 	return r
+}
+
+func hasAuthHeaders(headers []string) bool {
+	for _, h := range headers {
+		name, _, ok := strings.Cut(h, ":")
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "authorization", "proxy-authorization", "cookie", "x-api-key", "api-key", "x-auth-token", "x-access-token", "x-session-token":
+			return true
+		}
+	}
+	return false
+}
+
+func requiresLowPrivilege(cls, method, title, description, proof string, headers []string) bool {
+	lower := strings.ToLower(title + " " + description + " " + proof)
+	if cls == "auth-bypass" || anyContains(lower, "unauthenticated", "without authentication", "no authentication", "without auth", "no auth", "without token", "without cookie", "login bypass") {
+		return false
+	}
+	if cls == "idor" || cls == "bola" || method == "authenticated" {
+		return true
+	}
+	return hasAuthHeaders(headers) && anyContains(strings.ToLower(proof), "authorization:", "cookie:", "bearer ", "logged in", "authenticated")
+}
+
+func collectHeaderSecrets(headers []string) []string {
+	skip := map[string]bool{
+		"accept": true, "accept-encoding": true, "accept-language": true,
+		"cache-control": true, "connection": true, "content-length": true,
+		"content-type": true, "host": true, "origin": true, "pragma": true,
+		"referer": true, "user-agent": true, "upgrade-insecure-requests": true,
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if len(v) < 6 || seen[v] {
+			return
+		}
+		seen[v] = true
+		out = append(out, v)
+		if esc := url.QueryEscape(v); esc != v && !seen[esc] {
+			seen[esc] = true
+			out = append(out, esc)
+		}
+	}
+	for _, h := range headers {
+		name, val, ok := strings.Cut(h, ":")
+		if !ok {
+			continue
+		}
+		name = strings.ToLower(strings.TrimSpace(name))
+		if skip[name] || strings.HasPrefix(name, "sec-") || strings.HasPrefix(name, "if-") {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		add(val)
+		if fields := strings.Fields(val); len(fields) == 2 {
+			add(fields[1])
+		}
+		if name == "cookie" {
+			for _, part := range strings.Split(val, ";") {
+				if _, cv, ok := strings.Cut(part, "="); ok && len(strings.TrimSpace(cv)) >= 8 {
+					add(cv)
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
+}
+
+func redactHeaderValues(s string, repl *strings.Replacer) string {
+	if s == "" {
+		return s
+	}
+	if repl != nil {
+		s = repl.Replace(s)
+	}
+	s = sensitiveHeaderValRe.ReplaceAllString(s, `${1}[REDACTED]`)
+	return bearerTokenRe.ReplaceAllString(s, `${1}[REDACTED]`)
+}
+
+func redactEvidenceSecrets(s string, repl *strings.Replacer) string {
+	s = redactHeaderValues(s, repl)
+	return kvSecretValRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := kvSecretValRe.FindStringSubmatch(m)
+		if len(sub) != 3 || strings.HasPrefix(strings.ToUpper(sub[2]), "[REDACTED") {
+			return m
+		}
+		return sub[1] + "[REDACTED]"
+	})
+}
+
+func redactVulnSecrets(v *Vulnerability, headers []string) {
+	var repl *strings.Replacer
+	if secrets := collectHeaderSecrets(headers); len(secrets) > 0 {
+		pairs := make([]string, 0, len(secrets)*2)
+		for _, sec := range secrets {
+			pairs = append(pairs, sec, "[REDACTED]")
+		}
+		repl = strings.NewReplacer(pairs...)
+	}
+	for _, f := range []*string{
+		&v.Title, &v.Description, &v.Impact, &v.Endpoint,
+		&v.TechnicalAnalysis, &v.PoCDescription, &v.PoCScript, &v.ExploitationProof,
+	} {
+		*f = redactEvidenceSecrets(*f, repl)
+	}
+	v.Remediation = redactHeaderValues(v.Remediation, repl)
+	v.Fix = redactHeaderValues(v.Fix, repl)
 }
 
 func (r cvssReconciliation) Message() string {
@@ -1824,8 +1957,8 @@ func checkClaimConsistency(title, cwe, method, cvssVector, severity, description
 	//    exploitable to read arbitrary data, even when the PoC only triggered a
 	//    database error rather than dumping rows.
 	if strings.Contains(vec, "C:H") {
-		sqliClaim := cweL == "cwe-89" || strings.Contains(strings.ToLower(title), "sql injection") ||
-			strings.Contains(strings.ToLower(title), "sqli")
+		titleL := strings.ToLower(title)
+		sqliClaim := cweL == "cwe-89" || strings.Contains(titleL, "sql injection") || standaloneSQLiRe.MatchString(titleL)
 		sqliProof := sqliClaim && anyContains(lp, "sql syntax", "you have an error in your sql",
 			"syntax error", "sqlstate", "ora-0", "extractvalue", "updatexml", "union select",
 			"information_schema", "sqlmap", "unclosed quotation mark", "quoted string not properly")
@@ -1844,8 +1977,8 @@ func checkClaimConsistency(title, cwe, method, cvssVector, severity, description
 	//    error). If the proof shows ONLY command-execution/RCE evidence and NO
 	//    SQLi-native evidence, the "SQLi" was likely proven through a different
 	//    bug (e.g. an RCE DB dump) — that does not prove SQL injection itself.
-	isSQLi := cweL == "cwe-89" || strings.Contains(strings.ToLower(title), "sql injection") ||
-		strings.Contains(strings.ToLower(title), "sqli")
+	titleL := strings.ToLower(title)
+	isSQLi := cweL == "cwe-89" || strings.Contains(titleL, "sql injection") || standaloneSQLiRe.MatchString(titleL)
 	if isSQLi {
 		sqliNative := anyContains(lp, "union select", "information_schema", "sqlmap", "sql syntax",
 			"syntax error", "sqlstate", "ora-0", "' or 1=1", "' or '1'='1", "sleep(", "pg_sleep",
@@ -2085,7 +2218,7 @@ func reportVulnClass(title, description, cwe string) string {
 	case strings.Contains(lower, "csrf") || strings.Contains(lower, "cross-site request forgery") ||
 		strings.Contains(lower, "cross site request forgery") || strings.Contains(c, "352"):
 		return "csrf"
-	case strings.Contains(lower, "sql injection") || strings.Contains(lower, "sqli") || strings.Contains(c, "89"):
+	case strings.Contains(lower, "sql injection") || standaloneSQLiRe.MatchString(lower) || strings.Contains(c, "89"):
 		return "sqli"
 	case strings.Contains(lower, "template injection") || strings.Contains(lower, "ssti") || strings.Contains(c, "1336"):
 		return "ssti"
@@ -2093,7 +2226,7 @@ func reportVulnClass(title, description, cwe string) string {
 		return "xxe"
 	case strings.Contains(lower, "remote code execution") || strings.Contains(lower, "code execution") ||
 		strings.Contains(lower, "command injection") || strings.Contains(lower, "command execution") ||
-		strings.Contains(lower, " rce") || strings.HasPrefix(lower, "rce") ||
+		standaloneRCERe.MatchString(lower) ||
 		cweToVulnType(c) == "rce":
 		return "rce"
 	case strings.Contains(lower, "path traversal") || strings.Contains(lower, "local file inclusion") ||
@@ -2373,7 +2506,7 @@ func findLedgerPathTraversalProof(contextID, hypothesisID, target, endpoint stri
 			// Still require the exact route below; use the ID only when no route
 			// was supplied.
 			(endpointPath == "" && hypothesisID != "" && h.ID != hypothesisID) ||
-			(endpointPath != "" && !strings.HasPrefix(endpointPath, h.Endpoint)) {
+			(endpointPath != "" && (h.Endpoint == "" || !strings.HasPrefix(endpointPath, h.Endpoint))) {
 			continue
 		}
 		if targetHost != "" {
@@ -3074,7 +3207,7 @@ func checkFalsePositive(title, description, severity, proof string) string {
 	// Require either hard confirmation (data extraction / DB error) or a
 	// DIFFERENTIAL timing comparison (baseline / SLEEP(0) vs SLEEP(N)).
 	isSQLi := strings.Contains(lower, "sql injection") ||
-		strings.Contains(lower, "sqli") ||
+		standaloneSQLiRe.MatchString(lower) ||
 		strings.Contains(lower, "blind sql")
 	if isSQLi && isHighSev {
 		lp := strings.ToLower(proof)
