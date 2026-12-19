@@ -1242,9 +1242,19 @@ func hookWorkTracker(state *ScanState, args map[string]string) HookResult {
 	}
 
 	if toolName == "terminal_execute" {
-		state.TerminalCalls++
 		rawCmd := args["command"]
 		cmd := strings.ToLower(rawCmd)
+		fields := strings.Fields(cmd)
+		skipCount := len(fields) == 0
+		if !skipCount && !strings.ContainsAny(cmd, ";|&`\n$") {
+			switch fields[0] {
+			case "echo", "date", "pwd", "true", "whoami", "id", "uname", "hostname", "sleep", ":":
+				skipCount = true
+			}
+		}
+		if !skipCount {
+			state.TerminalCalls++
+		}
 
 		// Extract endpoint from curl/httpx commands for coverage tracking
 		endpoint := extractEndpointFromCmd(rawCmd)

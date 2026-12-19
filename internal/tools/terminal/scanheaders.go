@@ -2,7 +2,10 @@ package terminal
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/xdendix/xalgorix/v4/internal/config"
@@ -36,7 +39,8 @@ type scanHeaderTool struct {
 	skipInfoOnly bool
 }
 
-// scanHeaderTools are the HTTP tools whose invocations get the scan headers.
+// scanHeaderTools are the HTTP tools that can accept scan headers when their
+// explicit target origin is within the current scan's declared origins.
 // httpx, nuclei, curl, ffuf, gobuster (HTTP modes), katana, dalfox and sqlmap
 // accept repeatable -H "Name: value". wget must use --header=: its -H is
 // --span-hosts, so a -H would switch on recursive cross-host fetching and turn
@@ -91,20 +95,16 @@ var scanHeaderTools = []scanHeaderTool{
 	}},
 }
 
-// InjectScanHeadersIntoCommand appends the operator-configured scan headers
-// (XALGORIX_SCAN_HEADERS / -H) to every supported HTTP tool invocation in
-// command, each in that tool's own header syntax, so terminal traffic carries
-// the same identifying header as the agent's own requests. It is pipe-aware
-// (each piped stage is handled independently) and idempotent: a header already
-// present on a stage is never duplicated. Returns command unchanged when no
-// scan headers are configured or no matching tool is invoked.
+// InjectScanHeadersIntoCommand appends operator-configured scan headers to
+// supported HTTP commands only when their explicit URL origin is declared by
+// the active scan. Unknown, file-fed, and out-of-origin targets are left alone.
 func InjectScanHeadersIntoCommand(command string) string {
 	return InjectScanHeadersIntoCommandForContext("", command)
 }
 
 // InjectScanHeadersIntoCommandForContext merges per-scan custom headers from
 // ScanContext (higher priority) with global config ScanHeaders and appends
-// them to every supported HTTP tool invocation in command.
+// them only to supported HTTP invocations targeting a declared scan origin.
 func InjectScanHeadersIntoCommandForContext(contextID, command string) string {
 	var perScan []string
 	if contextID != "" {
@@ -112,11 +112,127 @@ func InjectScanHeadersIntoCommandForContext(contextID, command string) string {
 			perScan = sc.ScanHeaders()
 		}
 	}
-	return injectScanHeaders(command, scanheaders.Merge(perScan, config.Get().ScanHeaders))
+	return injectScanHeadersForOrigins(command, scanheaders.Merge(perScan, config.Get().ScanHeaders), scanOriginsForContext(contextID))
 }
 
-// injectScanHeaders is the pure core of InjectScanHeadersIntoCommand, taking
-// the header list explicitly so it can be tested without global config.
+func scanOriginsForContext(contextID string) []string {
+	if contextID == "" {
+		return nil
+	}
+	sc := scanctx.Get(contextID)
+	if sc == nil {
+		return nil
+	}
+	origins := make(map[string]struct{})
+	for _, target := range sc.Targets() {
+		target = strings.TrimSpace(target)
+		if target == "" {
+			continue
+		}
+		if strings.Contains(target, "://") {
+			if origin, ok := canonicalHTTPOrigin(target); ok {
+				origins[origin] = struct{}{}
+			}
+			continue
+		}
+		u, err := url.Parse("https://" + target)
+		if err != nil || u.Hostname() == "" || u.User != nil {
+			continue
+		}
+		host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+		port := u.Port()
+		if port == "" {
+			origins["http://"+net.JoinHostPort(host, "80")] = struct{}{}
+			origins["https://"+net.JoinHostPort(host, "443")] = struct{}{}
+		} else {
+			origins["http://"+net.JoinHostPort(host, port)] = struct{}{}
+			origins["https://"+net.JoinHostPort(host, port)] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(origins))
+	for origin := range origins {
+		out = append(out, origin)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func canonicalHTTPOrigin(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Hostname() == "" {
+		return "", false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	port := u.Port()
+	if port == "" {
+		if scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(host, port), true
+}
+
+func commandOriginAllowed(args string, allowedOrigins []string) bool {
+	if len(allowedOrigins) == 0 || strings.ContainsAny(args, "$`") {
+		return false
+	}
+	allowed := make(map[string]bool, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		allowed[origin] = true
+	}
+	var found bool
+	for _, token := range splitShellWords(args) {
+		lowerToken := strings.ToLower(token)
+		for _, flag := range []string{
+			"-l", "--list", "-list", "--target-list", "-target-list",
+			"--targets", "-targets", "--input-list", "-input-list",
+			"-i", "--input", "-input", "--input-file", "-request", "--request", "--request-file",
+			"--location", "--location-trusted", "--follow-redirects", "-follow-redirects", "-r",
+		} {
+			if lowerToken == flag || strings.HasPrefix(lowerToken, flag+"=") {
+				return false
+			}
+		}
+		if token == "-K" || strings.HasPrefix(token, "-K=") {
+			return false
+		}
+		raw := token
+		switch {
+		case strings.HasPrefix(lowerToken, "--url="):
+			raw = raw[len("--url="):]
+		case strings.HasPrefix(lowerToken, "--target="):
+			raw = raw[len("--target="):]
+		case strings.HasPrefix(lowerToken, "-u="):
+			raw = raw[len("-u="):]
+		}
+		if !strings.HasPrefix(strings.ToLower(raw), "http://") && !strings.HasPrefix(strings.ToLower(raw), "https://") {
+			continue
+		}
+		origin, ok := canonicalHTTPOrigin(raw)
+		if !ok || !allowed[origin] {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+func injectScanHeadersForOrigins(command string, headers, allowedOrigins []string) string {
+	if len(headers) == 0 || len(allowedOrigins) == 0 {
+		return command
+	}
+	return rewriteShellSegments(command, func(segment string) string {
+		return injectScanHeadersIntoSegmentForOrigins(segment, headers, allowedOrigins)
+	})
+}
+
+// injectScanHeaders is the syntax-only core for tests without a scan context.
 func injectScanHeaders(command string, headers []string) string {
 	if len(headers) == 0 {
 		return command
@@ -124,6 +240,23 @@ func injectScanHeaders(command string, headers []string) string {
 	return rewriteShellSegments(command, func(segment string) string {
 		return injectScanHeadersIntoSegment(segment, headers)
 	})
+}
+
+func injectScanHeadersIntoSegmentForOrigins(segment string, headers, allowedOrigins []string) string {
+	for i := range scanHeaderTools {
+		tool := &scanHeaderTools[i]
+		if !hasToolCommand(segment, tool.name) {
+			continue
+		}
+		args := argsAfterTool(segment, tool.name)
+		if !toolAllowsArgs(tool, args) ||
+			(tool.skipInfoOnly && isToolInfoOnly(tool.name, args)) ||
+			!commandOriginAllowed(args, allowedOrigins) {
+			return segment
+		}
+		return injectScanHeadersIntoSegment(segment, headers)
+	}
+	return segment
 }
 
 // injectScanHeadersIntoSegment appends header flags for a single piped stage

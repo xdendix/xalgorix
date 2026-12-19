@@ -1759,11 +1759,18 @@ func hasAuthHeaders(headers []string) bool {
 
 func requiresLowPrivilege(cls, method, title, description, proof string, headers []string) bool {
 	lower := strings.ToLower(title + " " + description + " " + proof)
-	if cls == "auth-bypass" || anyContains(lower, "unauthenticated", "without authentication", "no authentication", "without auth", "no auth", "without token", "without cookie", "login bypass") {
+	unauth := anyContains(lower, "unauthenticated", "without authentication", "no authentication", "without auth", "no auth", "without token", "without cookie", "login bypass")
+	if cls == "auth-bypass" {
 		return false
 	}
-	if cls == "idor" || cls == "bola" || method == "authenticated" {
+	if method == "authenticated" {
 		return true
+	}
+	if (cls == "idor" || cls == "bola") && (hasAuthHeaders(headers) || !unauth) {
+		return true
+	}
+	if unauth {
+		return false
 	}
 	return hasAuthHeaders(headers) && anyContains(strings.ToLower(proof), "authorization:", "cookie:", "bearer ", "logged in", "authenticated")
 }

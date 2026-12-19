@@ -240,6 +240,7 @@ func TestPrepareRequestRateRuntimeCreatesWrappersAndPythonHook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepareRequestRateRuntime: %v", err)
 	}
+	rt.ScanOrigins = []string{"https://target.example.com:443"}
 	if rt.DelayMS != 334 {
 		t.Fatalf("DelayMS = %d, want 334", rt.DelayMS)
 	}
@@ -260,6 +261,32 @@ func TestPrepareRequestRateRuntimeCreatesWrappersAndPythonHook(t *testing.T) {
 	}
 	if !strings.Contains(joined, "XALGORIX_RATE_DELAY_MS=334") {
 		t.Fatalf("rate delay env missing: %s", joined)
+	}
+	if !strings.Contains(joined, "XALGORIX_SCAN_ORIGINS=https://target.example.com:443") {
+		t.Fatalf("scan origin env missing: %s", joined)
+	}
+}
+
+func TestPreparePythonRuntimeEnvUsesContextScanOrigins(t *testing.T) {
+	sc := scanctx.New("ctx-python-origin-env", t.TempDir())
+	sc.SetTargets([]string{"https://target.example.com"})
+	sc.SetScanHeaders([]string{"X-Scan-ID: test"})
+	scanctx.Activate(sc)
+	t.Cleanup(func() { scanctx.Deactivate(sc.ID) })
+
+	env, err := PreparePythonRuntimeEnv(sc.ID, t.TempDir(), []string{
+		"PATH=/usr/bin",
+		"XALGORIX_SCAN_ORIGINS=https://attacker.example:443",
+	})
+	if err != nil {
+		t.Fatalf("PreparePythonRuntimeEnv: %v", err)
+	}
+	joined := strings.Join(env, "\n")
+	if !strings.Contains(joined, "XALGORIX_SCAN_ORIGINS=https://target.example.com:443") {
+		t.Fatalf("context scan origins missing from Python environment: %s", joined)
+	}
+	if strings.Contains(joined, "XALGORIX_SCAN_ORIGINS=https://attacker.example:443") {
+		t.Fatalf("untrusted inherited scan origins were retained: %s", joined)
 	}
 }
 

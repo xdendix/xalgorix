@@ -803,6 +803,7 @@ type requestRateRuntime struct {
 	LockDir     string
 	DelayMS     int
 	HeadersFile string
+	ScanOrigins []string
 }
 
 func effectiveScanHeadersForContext(contextID string) []string {
@@ -892,6 +893,7 @@ func PreparePythonRuntimeEnv(contextID, workDir string, env []string) ([]string,
 	if err != nil {
 		return nil, err
 	}
+	rt.ScanOrigins = scanOriginsForContext(contextID)
 	if rt.BinDir == "" && rt.PythonPath == "" {
 		return env, nil
 	}
@@ -900,6 +902,7 @@ func PreparePythonRuntimeEnv(contextID, workDir string, env []string) ([]string,
 		"XALGORIX_RATE_LOCK_DIR":     true,
 		"XALGORIX_RATE_DELAY_MS":     true,
 		"XALGORIX_SCAN_HEADERS_FILE": true,
+		"XALGORIX_SCAN_ORIGINS":      true,
 	}
 	existingPath, existingPyPath := "", ""
 	out := make([]string, 0, len(env)+5)
@@ -944,6 +947,9 @@ func PreparePythonRuntimeEnv(contextID, workDir string, env []string) ([]string,
 	}
 	if rt.HeadersFile != "" {
 		out = append(out, "XALGORIX_SCAN_HEADERS_FILE="+rt.HeadersFile)
+	}
+	if len(rt.ScanOrigins) > 0 {
+		out = append(out, "XALGORIX_SCAN_ORIGINS="+strings.Join(rt.ScanOrigins, ","))
 	}
 	return out, nil
 }
@@ -995,6 +1001,7 @@ import json
 import os
 import contextvars
 import time
+from urllib.parse import urlsplit
 
 try:
     import fcntl
@@ -1013,6 +1020,20 @@ if _headers_file:
                 _headers = {str(k): str(v) for k, v in _loaded.items() if str(k).strip()}
     except Exception:
         _headers = {}
+
+_scan_origins = set()
+for _raw_origin in os.environ.get("XALGORIX_SCAN_ORIGINS", "").split(","):
+    if not _raw_origin:
+        continue
+    try:
+        _parsed_origin = urlsplit(_raw_origin)
+        _origin_scheme = _parsed_origin.scheme.lower()
+        _origin_host = (_parsed_origin.hostname or "").lower().rstrip(".")
+        _origin_port = _parsed_origin.port or (443 if _origin_scheme == "https" else 80)
+    except ValueError:
+        continue
+    if _origin_scheme in ("http", "https") and _origin_host:
+        _scan_origins.add((_origin_scheme, _origin_host, _origin_port))
 
 _depth = contextvars.ContextVar("_xalgorix_depth", default=0)
 _patched = {}
@@ -1067,8 +1088,44 @@ def _merge_headers(existing, base=None):
     return items
 
 
-def _inject(args, kwargs, header_pos, base_self):
-    if not _headers:
+def _origin_for_url(url):
+    if hasattr(url, "full_url"):
+        url = url.full_url
+    elif hasattr(url, "url"):
+        url = url.url
+    try:
+        parsed = urlsplit(str(url))
+        scheme = parsed.scheme.lower()
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        return None
+    if scheme not in ("http", "https") or not host:
+        return None
+    return scheme, host, port
+
+
+def _origin_for_connection(connection):
+    scheme = "https" if getattr(connection, "default_port", 80) == 443 else "http"
+    host = getattr(connection, "_tunnel_host", None) or getattr(connection, "host", "")
+    port = getattr(connection, "_tunnel_port", None) or getattr(connection, "port", None)
+    if not port:
+        port = 443 if scheme == "https" else 80
+    host = str(host).lower().rstrip(".")
+    if not host:
+        return None
+    return scheme, host, int(port)
+
+
+def _inject(args, kwargs, header_pos, base_self, url_pos, connection):
+    if not _headers or not _scan_origins:
+        return args, kwargs
+    if connection:
+        origin = _origin_for_connection(args[0]) if args else None
+    else:
+        url = args[url_pos] if url_pos is not None and len(args) > url_pos else kwargs.get("url")
+        origin = _origin_for_url(url) if url is not None else None
+    if origin not in _scan_origins:
         return args, kwargs
     base = getattr(args[0], "headers", None) if (base_self and args) else None
     if header_pos is not None and len(args) > header_pos:
@@ -1080,7 +1137,7 @@ def _inject(args, kwargs, header_pos, base_self):
     return args, kwargs
 
 
-def _patch(obj, attr, async_func=False, inject=False, header_pos=None, base_self=False):
+def _patch(obj, attr, async_func=False, inject=False, header_pos=None, base_self=False, url_pos=None, connection=False):
     if isinstance(obj, type) and attr not in obj.__dict__:
         return
     key = (id(obj), attr)
@@ -1096,7 +1153,7 @@ def _patch(obj, attr, async_func=False, inject=False, header_pos=None, base_self
             if depth == 0:
                 _wait()
             if inject:
-                args, kwargs = _inject(args, kwargs, header_pos, base_self)
+                args, kwargs = _inject(args, kwargs, header_pos, base_self, url_pos, connection)
             token = _depth.set(depth + 1)
             try:
                 return await original(*args, **kwargs)
@@ -1110,7 +1167,7 @@ def _patch(obj, attr, async_func=False, inject=False, header_pos=None, base_self
             if depth == 0:
                 _wait()
             if inject:
-                args, kwargs = _inject(args, kwargs, header_pos, base_self)
+                args, kwargs = _inject(args, kwargs, header_pos, base_self, url_pos, connection)
             token = _depth.set(depth + 1)
             try:
                 return original(*args, **kwargs)
@@ -1122,8 +1179,8 @@ def _patch(obj, attr, async_func=False, inject=False, header_pos=None, base_self
 
 try:
     import http.client
-    _patch(http.client.HTTPConnection, "request", inject=True, header_pos=4)
-    _patch(http.client.HTTPSConnection, "request", inject=True, header_pos=4)
+    _patch(http.client.HTTPConnection, "request", inject=True, header_pos=4, connection=True)
+    _patch(http.client.HTTPSConnection, "request", inject=True, header_pos=4, connection=True)
 except Exception:
     pass
 
@@ -1135,20 +1192,20 @@ except Exception:
 
 try:
     import requests
-    _patch(requests.sessions.Session, "request", inject=True, header_pos=5, base_self=True)
+    _patch(requests.sessions.Session, "request", inject=True, header_pos=5, base_self=True, url_pos=2)
 except Exception:
     pass
 
 try:
     import httpx
-    _patch(httpx.Client, "request", inject=True, base_self=True)
-    _patch(httpx.AsyncClient, "request", async_func=True, inject=True, base_self=True)
+    _patch(httpx.Client, "request", inject=True, base_self=True, url_pos=2)
+    _patch(httpx.AsyncClient, "request", async_func=True, inject=True, base_self=True, url_pos=2)
 except Exception:
     pass
 
 try:
     import aiohttp
-    _patch(aiohttp.ClientSession, "_request", async_func=True, inject=True, base_self=True)
+    _patch(aiohttp.ClientSession, "_request", async_func=True, inject=True, base_self=True, url_pos=2)
 except Exception:
     pass
 `
@@ -1814,6 +1871,7 @@ func commandEnv(homeDir, goPath, workDir string, rateRuntime requestRateRuntime)
 		"XALGORIX_RATE_LOCK_DIR":     true,
 		"XALGORIX_RATE_DELAY_MS":     true,
 		"XALGORIX_SCAN_HEADERS_FILE": true,
+		"XALGORIX_SCAN_ORIGINS":      true,
 	}
 	// Scrub every XALGORIX_* variable and known credential variables from
 	// the inherited environment before spawning shell commands. The agent
@@ -1845,8 +1903,8 @@ func commandEnv(homeDir, goPath, workDir string, rateRuntime requestRateRuntime)
 			continue
 		}
 		// Catch-all: strip any XALGORIX_* variable we didn't explicitly
-		// allow-list above. The terminal tool only re-adds the three
-		// safe ones (WORKSPACE, RATE_LOCK_DIR, RATE_DELAY_MS).
+		// allow-list above. The terminal tool only re-adds its scoped runtime
+		// variables after this filter.
 		if strings.HasPrefix(key, "XALGORIX_") {
 			continue
 		}
@@ -1881,6 +1939,9 @@ func commandEnv(homeDir, goPath, workDir string, rateRuntime requestRateRuntime)
 		)
 		if rateRuntime.HeadersFile != "" {
 			env = append(env, "XALGORIX_SCAN_HEADERS_FILE="+rateRuntime.HeadersFile)
+		}
+		if len(rateRuntime.ScanOrigins) > 0 {
+			env = append(env, "XALGORIX_SCAN_ORIGINS="+strings.Join(rateRuntime.ScanOrigins, ","))
 		}
 	} else if existingPythonPath != "" {
 		env = append(env, "PYTHONPATH="+existingPythonPath)
@@ -1984,6 +2045,7 @@ func runShellInternal(contextID string, command string) (string, int) {
 	if err != nil {
 		return commandNotice + fmt.Sprintf("Failed to prepare request-rate runtime %s: %v", workDir, err), -1
 	}
+	rateRuntime.ScanOrigins = scanOriginsForContext(contextID)
 
 	// Set PATH to include common tool locations (dynamic - works for any user)
 	goPath := os.Getenv("GOPATH")

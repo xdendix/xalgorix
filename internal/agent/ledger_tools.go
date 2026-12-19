@@ -244,6 +244,21 @@ func (a *Agent) updateHypothesisTool(args map[string]string) (tools.Result, erro
 	var applied []string
 	if st := strings.TrimSpace(args["status"]); st != "" {
 		status := scanctx.NormalizeHypothesisStatus(st)
+		if string(status) == "proven" {
+			cur, _ := l.Get(id)
+			ids := reportedFindingIDs(a.scanCtx.ID)
+			hasRef := false
+			for _, ev := range cur.Evidence {
+				fid := strings.ToUpper(strings.TrimSpace(ev.FindingID))
+				if ev.Kind == scanctx.EvidenceFindingRef && fid != "" && ids[fid] {
+					hasRef = true
+					break
+				}
+			}
+			if !hasRef {
+				return tools.Result{Error: "cannot set status=proven without linked finding_ref evidence and finding_id"}, nil
+			}
+		}
 		l.SetStatus(id, status, strings.TrimSpace(args["next_action"]))
 		applied = append(applied, "status="+string(status))
 	} else if na := strings.TrimSpace(args["next_action"]); na != "" {

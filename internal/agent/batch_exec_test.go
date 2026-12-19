@@ -146,6 +146,7 @@ func TestBatchExecScopeGuardPerCommand(t *testing.T) {
 // configured, the shared normalizeTerminalCommand injects them into a curl.
 func TestBatchExecNormalizesLikeTerminal(t *testing.T) {
 	ag := newBatchExecAgent(t, true)
+	ag.scanCtx.SetTargets(ag.targets)
 	cfg := config.Get()
 	old := cfg.ScanHeaders
 	cfg.ScanHeaders = []string{"X-Bug-Bounty: parity-test"}

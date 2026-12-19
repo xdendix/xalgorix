@@ -394,6 +394,7 @@ func TestInjectScanHeadersIdempotentTwice(t *testing.T) {
 
 func TestInjectScanHeadersIntoCommandForContext(t *testing.T) {
 	sc := scanctx.New("ctx-bounty-headers", "")
+	sc.SetTargets([]string{"https://target.example.com"})
 	sc.SetScanHeaders([]string{"X-Bug-Bounty-HackerOne: dendi"})
 	scanctx.Activate(sc)
 	t.Cleanup(func() { scanctx.Deactivate(sc.ID) })
@@ -404,5 +405,46 @@ func TestInjectScanHeadersIntoCommandForContext(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(got), "xalgorix") {
 		t.Fatalf("unexpected xalgorix branding in command: %s", got)
+	}
+}
+
+func TestInjectScanHeadersRequiresAllowedExplicitOrigin(t *testing.T) {
+	sc := scanctx.New("ctx-origin-locked-headers", "")
+	sc.SetTargets([]string{"https://target.example.com"})
+	sc.SetScanHeaders([]string{"Authorization: Bearer scan-token"})
+	scanctx.Activate(sc)
+	t.Cleanup(func() { scanctx.Deactivate(sc.ID) })
+
+	tests := []struct {
+		name string
+		cmd  string
+		want bool
+	}{
+		{name: "target origin", cmd: "curl https://target.example.com/api", want: true},
+		{name: "other host", cmd: "curl https://oast.example.net/callback", want: false},
+		{name: "other scheme", cmd: "curl http://target.example.com/api", want: false},
+		{name: "list target is unknown", cmd: "httpx -l urls.txt", want: false},
+		{name: "shell target is unknown", cmd: "curl \"$TARGET_URL\"", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := InjectScanHeadersIntoCommandForContext(sc.ID, tt.cmd)
+			hasAuth := strings.Contains(got, "Authorization: Bearer scan-token")
+			if hasAuth != tt.want {
+				t.Fatalf("command %q headerInjected=%v, want %v; got %q", tt.cmd, hasAuth, tt.want, got)
+			}
+		})
+	}
+}
+
+func TestScanOriginsForContextNormalizesBareTarget(t *testing.T) {
+	sc := scanctx.New("ctx-origin-normalize", "")
+	sc.SetTargets([]string{"example.com"})
+	scanctx.Activate(sc)
+	t.Cleanup(func() { scanctx.Deactivate(sc.ID) })
+
+	got := strings.Join(scanOriginsForContext(sc.ID), ",")
+	if !strings.Contains(got, "http://example.com:80") || !strings.Contains(got, "https://example.com:443") {
+		t.Fatalf("bare target did not map to both default HTTP origins: %q", got)
 	}
 }

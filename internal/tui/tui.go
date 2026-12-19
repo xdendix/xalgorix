@@ -655,6 +655,7 @@ func RunCLI(cfg *config.Config, targets []string, instruction string, codeScan s
 	// CLI mode has no dashboard listener; localGuard defaults keep the
 	// loopback / RFC1918 / link-local rejection active without firing
 	// the listener-port rule.
+	guard.AllowLocalTargets = cfg.AllowLocalTargets
 	ag := agent.NewAgent(cfg, "XalgorixAgent", events, guard)
 	if codeMode != agent.CodeScanNone {
 		ag.SetCodeScanMode(codeMode)
