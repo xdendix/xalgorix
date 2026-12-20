@@ -2,9 +2,13 @@
 package tui
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -13,6 +17,7 @@ import (
 
 	"github.com/xdendix/xalgorix/v4/internal/agent"
 	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 	"github.com/xdendix/xalgorix/v4/internal/scopeguard"
 	"github.com/xdendix/xalgorix/v4/internal/tools/reporting"
 )
@@ -621,7 +626,7 @@ func RunInteractive(cfg *config.Config, targets []string, instruction string) er
 }
 
 // RunCLI runs Xalgorix in non-interactive CLI mode.
-func RunCLI(cfg *config.Config, targets []string, instruction string, codeScan string) {
+func RunCLI(cfg *config.Config, targets []string, instruction string, codeScan string, fresh bool) error {
 	fmt.Print(SplashText("0.1.0"))
 
 	// Code-first scans make the source the subject. "review" runs without a
@@ -651,12 +656,22 @@ func RunCLI(cfg *config.Config, targets []string, instruction string, codeScan s
 	}
 	fmt.Println()
 
+	sctx, err := prepareCLIScanContext(cfg, targets, fresh)
+	if err != nil {
+		return fmt.Errorf("prepare CLI scan state: %w", err)
+	}
+	scanctx.Activate(sctx)
+	defer scanctx.Deactivate(sctx.ID)
+	defer sctx.Close()
+	sctx.Terminal.SetWorkDir(sctx.ScanDir)
+	sctx.Browser.SetSessionPath(sctx.ScanDir)
+
 	events := make(chan agent.Event, 256)
 	// CLI mode has no dashboard listener; localGuard defaults keep the
 	// loopback / RFC1918 / link-local rejection active without firing
 	// the listener-port rule.
 	guard.AllowLocalTargets = cfg.AllowLocalTargets
-	ag := agent.NewAgent(cfg, "XalgorixAgent", events, guard)
+	ag := agent.NewAgent(cfg, "XalgorixAgent", events, guard, sctx)
 	if codeMode != agent.CodeScanNone {
 		ag.SetCodeScanMode(codeMode)
 	}
@@ -683,6 +698,44 @@ func RunCLI(cfg *config.Config, targets []string, instruction string, codeScan s
 
 	fmt.Print(FormatVulnSummary())
 	fmt.Print(FormatCostNote(cfg, totalTokens, ag.ScanCostUSD()))
+	return nil
+}
+
+func prepareCLIScanContext(cfg *config.Config, targets []string, fresh bool) (*scanctx.ScanContext, error) {
+	if cfg == nil || strings.TrimSpace(cfg.DataDir) == "" {
+		return nil, fmt.Errorf("configuration has no DataDir")
+	}
+	targetKey := cliTargetKey(targets)
+	id := "cli-" + targetKey
+	dir := filepath.Join(cfg.DataDir, "cli", targetKey)
+	if fresh {
+		id += "-fresh-" + fmt.Sprintf("%d", time.Now().UnixNano())
+		dir = filepath.Join(dir, filepath.Base(id))
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	sctx := scanctx.New(id, dir)
+	sctx.Notes.SetPersistPath(dir)
+	sctx.Ledger.SetPersistPath(dir)
+	if !fresh {
+		sctx.Notes.LoadFromDisk()
+		sctx.Ledger.LoadFromDisk()
+		sctx.Tokens.LoadPersisted()
+	}
+	return sctx, nil
+}
+
+func cliTargetKey(targets []string) string {
+	normalized := make([]string, 0, len(targets))
+	for _, target := range targets {
+		if target = strings.TrimSpace(target); target != "" {
+			normalized = append(normalized, target)
+		}
+	}
+	sort.Strings(normalized)
+	sum := sha256.Sum256([]byte(strings.Join(normalized, "\x00")))
+	return hex.EncodeToString(sum[:12])
 }
 
 // rootFinished reports whether evt ends the CLI run. Subagents forward their own "finished"

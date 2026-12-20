@@ -1,11 +1,25 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/xdendix/xalgorix/v4/internal/config"
 )
+
+func TestParseArgsFreshFlag(t *testing.T) {
+	oldArgs := os.Args
+	os.Args = []string{"xalgorix", "--target", "http://127.0.0.1/matomo/", "--fresh"}
+	t.Cleanup(func() { os.Args = oldArgs })
+	args := parseArgs()
+	if !args.fresh {
+		t.Fatal("--fresh was not parsed")
+	}
+	if len(args.targets) != 1 || args.targets[0] != "http://127.0.0.1/matomo/" {
+		t.Fatalf("targets = %#v", args.targets)
+	}
+}
 
 func TestResolvedVersion(t *testing.T) {
 	tests := []struct {

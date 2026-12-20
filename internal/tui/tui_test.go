@@ -6,6 +6,7 @@ import (
 
 	"github.com/xdendix/xalgorix/v4/internal/agent"
 	"github.com/xdendix/xalgorix/v4/internal/config"
+	"github.com/xdendix/xalgorix/v4/internal/scanctx"
 )
 
 func TestHumanizeTokens(t *testing.T) {
@@ -82,6 +83,45 @@ func TestFormatCostNote(t *testing.T) {
 	if !strings.Contains(local, "local model") {
 		t.Errorf("local cost note should mention the local model:\n%s", local)
 	}
+}
+
+func TestPrepareCLIScanContextPersistsPerTargetAndFreshStartsAtH1(t *testing.T) {
+	cfg := &config.Config{DataDir: t.TempDir()}
+	target := "http://127.0.0.1:3000/matomo/"
+	first, err := prepareCLIScanContext(cfg, []string{target}, false)
+	if err != nil {
+		t.Fatalf("prepare first context: %v", err)
+	}
+	first.Ledger.Upsert(scanctx.Hypothesis{VulnClass: "ssti", Endpoint: "/matomo/"})
+
+	resumed, err := prepareCLIScanContext(cfg, []string{target}, false)
+	if err != nil {
+		t.Fatalf("prepare resumed context: %v", err)
+	}
+	if resumed.ID != first.ID || resumed.Ledger.Len() != 1 {
+		t.Fatalf("default context did not restore persisted state: id=%q hypotheses=%d", resumed.ID, resumed.Ledger.Len())
+	}
+
+	fresh, err := prepareCLIScanContext(cfg, []string{target}, true)
+	if err != nil {
+		t.Fatalf("prepare fresh context: %v", err)
+	}
+	if fresh.ID == first.ID || fresh.Ledger.Len() != 0 {
+		t.Fatalf("fresh context reused state: id=%q hypotheses=%d", fresh.ID, fresh.Ledger.Len())
+	}
+	if got := fresh.Ledger.Upsert(scanctx.Hypothesis{VulnClass: "ssti", Endpoint: "/matomo/"}).ID; got != "H-1" {
+		t.Fatalf("first fresh hypothesis ID = %q, want H-1", got)
+	}
+
+	otherTarget := []string{"http://127.0.0.1:5050/matomo/"}
+	otherPath := []string{"http://127.0.0.1:3000/"}
+	if cliTargetKey(otherTarget) == cliTargetKey([]string{target}) ||
+		cliTargetKey(otherPath) == cliTargetKey([]string{target}) {
+		t.Fatal("target port and path must both contribute to CLI scan-state isolation")
+	}
+	first.Close()
+	resumed.Close()
+	fresh.Close()
 }
 
 func TestOnlyTheRootAgentsFinishEndsTheCLIRun(t *testing.T) {

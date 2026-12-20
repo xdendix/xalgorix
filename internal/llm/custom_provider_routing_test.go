@@ -52,6 +52,7 @@ func TestCustomProvider_KeepsGatewayModelIDs(t *testing.T) {
 		{name: "google-prefixed", provider: "custom", model: "google/gemini-3-pro", wantModel: "google/gemini-3-pro"},
 		{name: "deepseek-prefixed", provider: "custom", model: "deepseek/deepseek-v4", wantModel: "deepseek/deepseek-v4"},
 		{name: "openai-prefixed", provider: "custom", model: "openai/gpt-5.6", wantModel: "openai/gpt-5.6"},
+		{name: "nvidia-nim-prefixed", provider: "custom", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", wantModel: "nvidia/nemotron-3.5-super-vl-120b-a12b"},
 		{name: "org-prefixed", provider: "custom", model: "meta-llama/Llama-3.1-70B-Instruct", wantModel: "meta-llama/Llama-3.1-70B-Instruct"},
 		{name: "redundant custom prefix", provider: "custom", model: "custom/anthropic/claude-sonnet-4.5", wantModel: "anthropic/claude-sonnet-4.5"},
 		{name: "provider casing", provider: " Custom ", model: "anthropic/claude-sonnet-4.5", wantModel: "anthropic/claude-sonnet-4.5"},
@@ -82,6 +83,38 @@ func TestCustomProvider_KeepsGatewayModelIDs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCustomProvider_NVIDIAModelIDReachesConfiguredEndpoint(t *testing.T) {
+	const base = "https://integrate.api.nvidia.com/v1"
+	const model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+	cfg := &config.Config{
+		LLMProvider: "custom",
+		LLM:         model,
+		APIBase:     base,
+		APIKey:      "test-key",
+	}
+	client := NewClient(cfg)
+	var gotPath string
+	var body struct {
+		Model string `json:"model"`
+	}
+	client.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		gotPath = req.URL.String()
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Fatalf("decode request body: %v", err)
+		}
+		return jsonResponse(http.StatusOK, `{"choices":[{"message":{"content":"ok"}}]}`), nil
+	})
+	if _, err := client.doChat([]Message{{Role: "user", Content: "test"}}); err != nil {
+		t.Fatalf("doChat: %v", err)
+	}
+	if gotPath != base+"/chat/completions" {
+		t.Errorf("URL = %q, want %q", gotPath, base+"/chat/completions")
+	}
+	if body.Model != model {
+		t.Errorf("request model = %q, want %q", body.Model, model)
 	}
 }
 

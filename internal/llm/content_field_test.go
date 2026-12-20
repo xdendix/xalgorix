@@ -35,6 +35,28 @@ func TestDoChat_MessageContentAsArrayParts(t *testing.T) {
 	}
 }
 
+func TestDoChat_ToolCallWithNullContentAndReasoningFields(t *testing.T) {
+	c := NewClient(&config.Config{
+		LLM:     "openai/gpt-test",
+		APIBase: "https://api.openai.com/v1",
+		APIKey:  "test-key",
+	})
+	c.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, `{"choices":[{"finish_reason":"tool_calls","message":{"content":null,"reasoning_content":"private reasoning","tool_calls":[{"id":"call-1","type":"function","function":{"name":"finish","arguments":"{\"summary\":\"done\"}"}}]}}]}`), nil
+	})}
+	var calls []ToolCall
+	content, _, err := c.doChatWithUsage([]Message{{Role: "user", Content: "finish"}}, nil, &calls)
+	if err != nil {
+		t.Fatalf("doChatWithUsage: %v", err)
+	}
+	if content != "" {
+		t.Fatalf("content = %q, want empty for null", content)
+	}
+	if len(calls) != 1 || calls[0].Name != "finish" || calls[0].Args["summary"] != "done" {
+		t.Fatalf("tool calls = %#v, want the valid finish call", calls)
+	}
+}
+
 // TestChatStream_DeltaContentMixedShapes covers the streaming variants
 // observed from zai-glm-latest: empty-string deltas, thinking-part
 // arrays, mixed arrays, and plain-string text deltas.

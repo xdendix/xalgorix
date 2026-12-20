@@ -41,6 +41,8 @@ type Config struct {
 	OllamaCompatible bool     // XALGORIX_OLLAMA_COMPATIBLE — force Ollama request semantics for a custom endpoint
 	Temperature      *float64 // XALGORIX_TEMPERATURE — LLM temperature (0.0-2.0), default 0.2; pointer to distinguish unset from 0.0
 	LLMMaxRetries    int      // XALGORIX_LLM_MAX_RETRIES
+	LLMMaxRPM        int      // XALGORIX_LLM_MAX_RPM — global outbound LLM pacing; 0 disables it
+	LLMMaxConcurrent int      // XALGORIX_LLM_MAX_CONCURRENT — global in-flight LLM cap; 0 disables it
 	// MaxRateLimitWaitSec bounds how long a scan waits for a provider rate
 	// limit before stopping cleanly. XALGORIX_MAX_RATE_LIMIT_WAIT, default
 	// 1800 seconds (30 minutes).
@@ -590,6 +592,8 @@ func load() *Config {
 		OllamaCompatible:         envOrBool("XALGORIX_OLLAMA_COMPATIBLE", false),
 		Temperature:              envOrFloatPtr("XALGORIX_TEMPERATURE", 0.2),
 		LLMMaxRetries:            envOrInt("XALGORIX_LLM_MAX_RETRIES", 5),
+		LLMMaxRPM:                envOrInt("XALGORIX_LLM_MAX_RPM", 0),
+		LLMMaxConcurrent:         envOrInt("XALGORIX_LLM_MAX_CONCURRENT", 0),
 		MaxRateLimitWaitSec:      envOrInt("XALGORIX_MAX_RATE_LIMIT_WAIT", 30*60),
 		MaxOutputTokens:          envOrInt("XALGORIX_MAX_OUTPUT_TOKENS", 8192),
 		ContextCompactTokens:     envOrInt("XALGORIX_CONTEXT_COMPACT_TOKENS", -1),

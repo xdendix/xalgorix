@@ -306,6 +306,14 @@ func routingProvider(model, explicitProvider, apiBase string) (provider, apiMode
 	if explicit == "custom" && (prefixProvider == "" || prefixProvider == "custom") {
 		return explicit, modelForProvider(model, explicit)
 	}
+	// A custom OpenAI-compatible endpoint may serve models from many vendors.
+	// Keep their namespace unless the configured base is that vendor's own API.
+	// This is especially important for gateways such as NVIDIA NIM, where
+	// stripping "nvidia/" changes the upstream model ID and returns a 404.
+	if explicit == "custom" && apiBase != "" && prefixProvider != "" &&
+		(prefixProvider == "nvidia" || !baseServesProvider(apiBase, prefixProvider)) {
+		return explicit, modelForProvider(model, explicit)
+	}
 	if prefixProvider != "" && prefixProvider != explicit && explicitOverridesPrefix(explicit, prefixProvider, apiBase) {
 		logPrefixKept(explicit, prefixProvider, model)
 		return explicit, modelForProvider(model, explicit)
@@ -538,6 +546,13 @@ func NewClient(cfg *config.Config, opts ...Option) *Client {
 		}
 	}
 	return c
+}
+
+func (c *Client) acquireGlobalLLMSlot(ctx context.Context) (func(), error) {
+	if c == nil || c.cfg == nil {
+		return func() {}, nil
+	}
+	return acquireLLMSlot(ctx, c.cfg.LLMMaxRPM, c.cfg.LLMMaxConcurrent)
 }
 
 // ctxHolder wraps context.Context so atomic.Value sees a concrete type even
@@ -1686,6 +1701,12 @@ func (c *Client) ChatStream(messages []Message) <-chan StreamChunk {
 			return
 		}
 		defer release()
+		releaseGlobal, err := c.acquireGlobalLLMSlot(streamCtx)
+		if err != nil {
+			ch <- StreamChunk{Err: fmt.Errorf("global llm slot: %w", err)}
+			return
+		}
+		defer releaseGlobal()
 
 		ep, err := c.resolveRequestEndpoint(streamCtx)
 		if err != nil {
@@ -1781,7 +1802,7 @@ func (c *Client) ChatStream(messages []Message) <-chan StreamChunk {
 			if isRateLimitError(rlErr) {
 				c.noteKeyRateLimitedForError(rlErr)
 			}
-			ch <- StreamChunk{Err: fmt.Errorf("API returned %d: %s", resp.StatusCode, string(respBody))}
+			ch <- StreamChunk{Err: newHTTPStatusError(resp.StatusCode, string(respBody), resp.Header.Get("Retry-After"))}
 			return
 		}
 
@@ -1953,6 +1974,11 @@ func (c *Client) doChatWithUsage(messages []Message, tools []ToolDefinition, cal
 		return "", nil, fmt.Errorf("llm slot: %w", err)
 	}
 	defer release()
+	releaseGlobal, err := c.acquireGlobalLLMSlot(reqCtx)
+	if err != nil {
+		return "", nil, fmt.Errorf("global llm slot: %w", err)
+	}
+	defer releaseGlobal()
 
 	ep, err := c.resolveRequestEndpoint(reqCtx)
 	if err != nil {
@@ -2063,7 +2089,7 @@ func (c *Client) doChatWithUsage(messages []Message, tools []ToolDefinition, cal
 		if isRateLimitError(rlErr) {
 			c.noteKeyRateLimitedForError(rlErr)
 		}
-		return "", nil, fmt.Errorf("API returned %d: %s", resp.StatusCode, string(respBody))
+		return "", nil, newHTTPStatusError(resp.StatusCode, string(respBody), resp.Header.Get("Retry-After"))
 	}
 
 	if isGoogle {

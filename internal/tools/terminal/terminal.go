@@ -1001,7 +1001,7 @@ import json
 import os
 import contextvars
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 try:
     import fcntl
@@ -1124,6 +1124,13 @@ def _inject(args, kwargs, header_pos, base_self, url_pos, connection):
         origin = _origin_for_connection(args[0]) if args else None
     else:
         url = args[url_pos] if url_pos is not None and len(args) > url_pos else kwargs.get("url")
+        if url is not None and base_self and args and _origin_for_url(url) is None:
+            base_url = getattr(args[0], "base_url", None) or getattr(args[0], "_base_url", None)
+            if base_url is not None:
+                try:
+                    url = urljoin(str(base_url), str(url))
+                except (TypeError, ValueError):
+                    pass
         origin = _origin_for_url(url) if url is not None else None
     if origin not in _scan_origins:
         return args, kwargs

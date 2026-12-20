@@ -322,7 +322,10 @@ func main() {
 	}
 
 	// Default to CLI mode (no TUI)
-	tui.RunCLI(cfg, args.targets, args.instruction, codeScan)
+	if err := tui.RunCLI(cfg, args.targets, args.instruction, codeScan, args.fresh); err != nil {
+		fmt.Fprintf(os.Stderr, "CLI scan startup failed: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 type cliArgs struct {
@@ -332,6 +335,7 @@ type cliArgs struct {
 	model       string
 	source      string // --source: git URL or local path for code-first scans
 	codeScan    string // --code-scan: "review" or "provision"
+	fresh       bool   // --fresh: start with new per-target state
 	bind        string
 	version     bool
 	update      bool
@@ -393,6 +397,8 @@ func parseArgs() cliArgs {
 			}
 		case "--web", "-w":
 			args.webUI = true
+		case "--fresh":
+			args.fresh = true
 		case "--bind":
 			if i+1 < len(osArgs) {
 				i++
@@ -451,6 +457,7 @@ func printUsage() {
 	fmt.Println("  xalgorix --setup                Interactive first-time setup")
 	fmt.Printf("  xalgorix --web                  Start the Web UI (default port %d)\n", defaultWebPort)
 	fmt.Println("  xalgorix --target <url> [flags]  Run a scan in CLI mode")
+	fmt.Println("  xalgorix --target <url> --fresh  Start with a clean scan state")
 	fmt.Println()
 	fmt.Println("Modes:")
 	fmt.Println("      --setup               Configure provider, model, and API key interactively")

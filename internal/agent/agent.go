@@ -230,6 +230,8 @@ type Agent struct {
 	iterationDelayMs           atomic.Int64
 	childrenMu                 sync.Mutex
 	children                   map[*Agent]struct{}
+	pendingPlanMu              sync.Mutex
+	pendingPlanCompletions     []delegatedPlanCompletion
 	ctx                        context.Context
 	cancel                     context.CancelFunc
 	lastActivity               time.Time
@@ -329,6 +331,10 @@ type Agent struct {
 //
 // Validates: B1 (per-scan provider_profile resolver wiring).
 type AgentOption func(*Agent)
+
+type delegatedPlanCompletion struct {
+	task Task
+}
 
 // WithLLMClient swaps the default llm.NewClient(cfg) construction
 // for a caller-supplied client. The web layer uses this to inject
@@ -763,6 +769,9 @@ func NewAgent(cfg *config.Config, name string, events chan Event, localGuard sco
 			close(subEvents)
 			<-done
 			streamClosed = true
+			if delegatedErr == nil {
+				a.collectDelegatedPlanCompletions(subAgent)
+			}
 			return results.String(), delegatedErr
 		})
 	}
@@ -800,6 +809,61 @@ func (a *Agent) delegatedWorkFinishGate(_ *ScanState, _ map[string]string) HookR
 		return HookResult{Block: true, BlockReason: fmt.Sprintf("%d delegated result(s) have not been collected. Read them before finishing:\n%s", pending, a.agentGraph.PendingSummary())}
 	}
 	return HookResult{}
+}
+
+func (a *Agent) collectDelegatedPlanCompletions(child *Agent) {
+	if a == nil || child == nil || child.state == nil || child.state.Plan == nil {
+		return
+	}
+	var completed []delegatedPlanCompletion
+	for _, task := range child.state.Plan.Tasks {
+		if task == nil || task.Status != TaskCompleted {
+			continue
+		}
+		copyTask := *task
+		copyTask.DependsOn = append([]string(nil), task.DependsOn...)
+		completed = append(completed, delegatedPlanCompletion{task: copyTask})
+	}
+	if len(completed) == 0 {
+		return
+	}
+	a.pendingPlanMu.Lock()
+	a.pendingPlanCompletions = append(a.pendingPlanCompletions, completed...)
+	a.pendingPlanMu.Unlock()
+}
+
+func (a *Agent) applyDelegatedPlanCompletions() {
+	if a == nil || a.state == nil || a.state.Plan == nil {
+		return
+	}
+	a.pendingPlanMu.Lock()
+	pending := a.pendingPlanCompletions
+	a.pendingPlanCompletions = nil
+	a.pendingPlanMu.Unlock()
+	for _, completion := range pending {
+		childTask := &completion.task
+		parentTask := a.state.Plan.Get(childTask.ID)
+		if parentTask == nil || (parentTask.Status != TaskPending && parentTask.Status != TaskActive) ||
+			!sameDelegatedPlanTask(parentTask, childTask) {
+			continue
+		}
+		if reason := planCompletionRejection(a.state, parentTask, childTask.Notes); reason != "" {
+			continue
+		}
+		parentTask.Status = TaskCompleted
+		parentTask.Disposition = ""
+		if strings.TrimSpace(childTask.Notes) != "" {
+			parentTask.Notes = childTask.Notes
+		}
+	}
+}
+
+func sameDelegatedPlanTask(parent, child *Task) bool {
+	return parent != nil && child != nil &&
+		parent.ID == child.ID &&
+		planTaskClassKey(parent.VulnClass) == planTaskClassKey(child.VulnClass) &&
+		normalizePlanEndpoint(parent.Endpoint) == normalizePlanEndpoint(child.Endpoint) &&
+		parent.WholeTarget == child.WholeTarget
 }
 
 // The final ReDoS stage also waits for specialist results; the root plan can
@@ -1776,6 +1840,12 @@ func buildNativeToolDefinitions(reg *tools.Registry) []llm.ToolDefinition {
 	return defs
 }
 
+func warnLocalTargetOptIn(cfg *config.Config) {
+	if cfg != nil && cfg.AllowLocalTargets {
+		log.Printf("[WARNING] XALGORIX_ALLOW_LOCAL_TARGETS=true — disable this setting before scanning external targets")
+	}
+}
+
 func (a *Agent) Run(targets []string, instruction string) {
 	// Stop-before-Run is a valid lifecycle outcome when exact cancellation wins
 	// the session admission race. Do not clone source, initialize browsers, or
@@ -1783,6 +1853,7 @@ func (a *Agent) Run(targets []string, instruction string) {
 	if a.stopped.Load() {
 		return
 	}
+	warnLocalTargetOptIn(a.cfg)
 	if _, err := a.RestoreExecutionCheckpoint(); err != nil {
 		a.stopForHook(HookResult{StopReason: "checkpoint_restore_failed", EmitMessage: "Scan stopped: execution checkpoint could not be restored safely; saved findings are preserved."})
 		return
@@ -2195,6 +2266,12 @@ func (a *Agent) Run(targets []string, instruction string) {
 				backoff := a.rateLimitBackoff(a.state.ConsecutiveRateLimits)
 				if classified.Class == llm.ErrorClassQuotaExhausted && a.rateLimitBackoffFn == nil && backoff < 30*time.Second {
 					backoff = 30 * time.Second
+				}
+				if retryAfter := llm.RetryAfter(err); retryAfter > backoff {
+					backoff = retryAfter
+				}
+				if classified.Class == llm.ErrorClassRateLimit && a.rateLimitBackoffFn == nil {
+					backoff = llm.JitterRetryDelay(backoff)
 				}
 
 				maxWait := a.maxRateLimitWait()
@@ -2735,6 +2812,7 @@ func (a *Agent) Run(targets []string, instruction string) {
 
 			// ── Hook: OnFinishAttempt ──
 			if tc.Name == "finish" || (result.Metadata != nil && result.Metadata["finished"] == true) {
+				a.applyDelegatedPlanCompletions()
 				finishResult := a.hooks.Fire(OnFinishAttempt, a.state, nil)
 				if finishResult.Block {
 					noteFinishRejected(a.state)

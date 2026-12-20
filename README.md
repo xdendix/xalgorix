@@ -496,6 +496,13 @@ XALGORIX_USERNAME=admin XALGORIX_PASSWORD=change-this xalgorix --web --bind 0.0.
 xalgorix --target https://example.com
 ```
 
+Pass `--fresh` to start with a clean CLI scan plan and hypothesis ledger instead
+of resuming persisted state for the same target:
+
+```bash
+xalgorix --target https://example.com --fresh
+```
+
 With custom instructions:
 
 ```bash
@@ -690,6 +697,8 @@ Some settings require a restart because they affect process startup or server bi
 | `XALGORIX_PDF_CJK_FONT`               | none             | Absolute path to a TrueType (`.ttf`) font with CJK glyphs, used to render non-Latin languages (e.g. Simplified Chinese) in the exported **PDF** report. Only `.ttf` is supported (not `.ttc`/`.otf`). Without it, the PDF falls back to core fonts and non-Latin glyphs will not render (the HTML report is unaffected). |
 | `XALGORIX_OLLAMA_COMPATIBLE`         | `false`          | Apply Ollama reasoning semantics to a custom endpoint on a non-standard port. Port `11434` is detected automatically. |
 | `XALGORIX_LLM_MAX_RETRIES`           | `5`              | Retry count for transient LLM failures.                |
+| `XALGORIX_LLM_MAX_RPM`               | `0`              | Global minimum pacing for outbound LLM requests across the root agent and sub-agents; `0` disables pacing. |
+| `XALGORIX_LLM_MAX_CONCURRENT`        | `0`              | Maximum number of concurrent outbound LLM requests globally; `0` disables this limit. |
 | `XALGORIX_MEMORY_COMPRESSOR_TIMEOUT` | `30`             | Timeout in seconds for context compression.            |
 | `XALGORIX_MAX_ITERATIONS`            | `0`              | Agent iteration cap. `0` means unlimited.              |
 | `XALGORIX_PPROF_ADDR`                | none             | Opt-in Go profiler. When set (e.g. `127.0.0.1:6060`), starts a standalone pprof server at `/debug/pprof/` on that address for CPU/heap diagnosis. Disabled by default. Exposes process internals — bind loopback and reach it via an SSH tunnel; never expose publicly. |
@@ -701,6 +710,7 @@ Some settings require a restart because they affect process startup or server bi
 | ------------------------ | ----------------- | ---------------------------------- |
 | `XALGORIX_BIND`          | `127.0.0.1`       | Web server listen address.         |
 | `XALGORIX_ALLOW_LOCAL_TARGETS` | `false`     | Allow scanning locally-hosted apps (localhost / 127.0.0.1 / private IPs) on a self-hosted install. The dashboard's own listener is always protected. Leave off on shared/hosted deployments. |
+| `XALGORIX_MAX_CONCURRENT_AGENTS` | `3` | Maximum number of active specialist sub-agents. |
 | `XALGORIX_DISABLE_AUTO_DELEGATE` | `false` | Skip the specialist wave entirely. The root agent does all testing itself (deeper, slower). |
 | `XALGORIX_CHECKLIST` | `full` | Methodology depth: `full` (comprehensive 22-phase, default) or `professional` (compact). The full checklist finds significantly more vulnerabilities. |
 | `XALGORIX_USERNAME`      | none              | Dashboard username.                |
