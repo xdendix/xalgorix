@@ -212,3 +212,35 @@ func TestBuildXSSFormHTMLPOST(t *testing.T) {
 		t.Fatalf("payload must be HTML-escaped in the attribute, got:\n%s", h)
 	}
 }
+
+func TestPathTemplateXSSURLExprAndRejectsBadExpr(t *testing.T) {
+	got, err := pathTemplateXSSURL("http://127.0.0.1:3310/dashboard/snapshot/", "12345*23456")
+	if err != nil || !strings.Contains(got, "window.__xss=12345*23456") {
+		t.Fatalf("unexpected expr URL %q, err=%v", got, err)
+	}
+	for _, bad := range []string{"", "0", "-5", "1;alert(1)", "1*2*3"} {
+		if got, err := pathTemplateXSSURL("http://127.0.0.1:3310/a/", bad); err == nil {
+			t.Fatalf("bad expr %q produced %q", bad, got)
+		}
+	}
+}
+
+func TestFinalizeXSSVerdictRejectsEchoedConsoleAndDOMURL(t *testing.T) {
+	ctxID := "xss-fp-" + t.Name()
+	sc := scanctx.New(ctxID, "")
+	scanctx.Activate(sc)
+	defer scanctx.Deactivate(ctxID)
+
+	rawURL := "https://app.example/article/{{constructor.constructor(%27window.__xss=580911506%27)()}}"
+	fp := []ExecSignal{
+		{Kind: "console:log", Message: "Final Canonical URL: " + rawURL},
+		{Kind: "dom:marker", Message: "404 " + rawURL},
+	}
+	if res := finalizeXSSVerdict(ctxID, rawURL, "580911506", "path", fp); res.Metadata["xss_confirmed"] == true {
+		t.Fatalf("expected FP rejected, got %#v", res)
+	}
+	exact := []ExecSignal{{Kind: "console:log", Message: "580911506"}}
+	if res := finalizeXSSVerdict(ctxID, rawURL, "580911506", "path", exact); res.Metadata["xss_confirmed"] != true {
+		t.Fatalf("expected exact console marker confirmed, got %#v", res)
+	}
+}

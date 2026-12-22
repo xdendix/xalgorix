@@ -20,8 +20,10 @@ func verifyPathTemplateXSS(ctxID, routeURL string) (tools.Result, error) {
 	// Keep the marker below JavaScript's integer precision limit. A raw
 	// nanosecond timestamp can be rounded in the browser and never match the
 	// decimal nonce the verifier expects.
-	nonce := strconv.FormatInt(time.Now().UnixNano()%900000000+100000000, 10)
-	payloadURL, err := pathTemplateXSSURL(routeURL, nonce)
+	n := time.Now().UnixNano()
+	a, b := n%40000+10001, (n/97)%40000+10001
+	nonce := strconv.FormatInt(a*b, 10)
+	payloadURL, err := pathTemplateXSSURL(routeURL, fmt.Sprintf("%d*%d", a, b))
 	if err != nil {
 		return tools.Result{Error: err.Error()}, nil
 	}
@@ -30,12 +32,12 @@ func verifyPathTemplateXSS(ctxID, routeURL string) (tools.Result, error) {
 		return result, err
 	}
 	if confirmed, _ := result.Metadata["xss_confirmed"].(bool); confirmed {
-		result.Output += " Report this route as CWE-79 with verification_method=manual_verified, the full payload URL as endpoint, and this browser-observed marker as exploitation_proof."
+		result.Output += " Report this route as CWE-79 with verification_method=exploited, the full payload URL as endpoint, and this browser-observed marker as exploitation_proof."
 	}
 	return result, nil
 }
 
-func pathTemplateXSSURL(routeURL, nonce string) (string, error) {
+func pathTemplateXSSURL(routeURL, expr string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(routeURL))
 	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Fragment != "" {
 		return "", fmt.Errorf("verify_path_template_xss requires an absolute HTTP(S) candidate route URL without a fragment")
@@ -43,8 +45,14 @@ func pathTemplateXSSURL(routeURL, nonce string) (string, error) {
 	if u.Path == "" || u.Path == "/" {
 		return "", fmt.Errorf("verify_path_template_xss requires a discovered dynamic route path, not the site root")
 	}
-	if _, err := strconv.ParseInt(nonce, 10, 64); err != nil || nonce == "" {
+	parts := strings.Split(expr, "*")
+	if expr == "" || len(parts) > 2 {
 		return "", fmt.Errorf("verify_path_template_xss requires a numeric marker")
+	}
+	for _, part := range parts {
+		if v, err := strconv.ParseInt(part, 10, 64); err != nil || v <= 0 {
+			return "", fmt.Errorf("verify_path_template_xss requires a numeric marker")
+		}
 	}
 	query := u.RawQuery
 	u.RawQuery = ""
@@ -55,7 +63,7 @@ func pathTemplateXSSURL(routeURL, nonce string) (string, error) {
 	}
 	// Keep the route's delimiters literal. Encode only the quote in the
 	// AngularJS expression, as proven by the local vulnerable/fixed oracle.
-	payloadURL := u.String() + "{{constructor.constructor(%27window.__xss=" + nonce + "%27)()}}"
+	payloadURL := u.String() + "{{constructor.constructor(%27window.__xss=" + expr + "%27)()}}"
 	if query != "" {
 		payloadURL += "?" + query
 	}
@@ -147,7 +155,7 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 	// deadline elapses.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, ok := matchExecNonce(execSignalsFor(ctxID), nonce); ok {
+		if _, ok := matchExecNonce(filterExecSignals(execSignalsFor(ctxID), nonce, rawURL), nonce); ok {
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -157,9 +165,12 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 	// (e.g. document.title=nonce or window.name=nonce) rather than firing a
 	// dialog or logging to the console. If nothing matched yet, read those
 	// markers once and record a signal when the nonce is present.
-	if _, ok := matchExecNonce(execSignalsFor(ctxID), nonce); !ok && s.page != nil {
-		if res, err := s.page.Timeout(5 * time.Second).Eval(`() => [document.title, window.name, (window.__xss || "")].join("\u0001")`); err == nil {
-			if v := res.Value.String(); strings.Contains(strings.ToLower(v), strings.ToLower(nonce)) {
+	if _, ok := matchExecNonce(filterExecSignals(execSignalsFor(ctxID), nonce, rawURL), nonce); !ok && s.page != nil {
+		if res, err := s.page.Timeout(5 * time.Second).Eval(fmt.Sprintf(
+			`() => { const n = %s.toLowerCase(); const exact = %t; for (const v of [document.title, window.name, window.__xss == null ? "" : String(window.__xss)]) { const t = String(v).trim(); if (t && (exact ? t.toLowerCase() === n : t.toLowerCase().includes(n))) return t; } return ""; }`,
+			strconv.Quote(nonce), nonceInURL(rawURL, nonce),
+		)); err == nil {
+			if v := res.Value.String(); v != "" {
 				recordExecSignal(ctxID, ExecSignal{Kind: "dom:marker", Message: v, At: time.Now()})
 			}
 		}
@@ -168,12 +179,41 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 	return finalizeXSSVerdict(ctxID, rawURL, nonce, parameter, execSignalsFor(ctxID)), nil
 }
 
+func nonceInURL(rawURL, nonce string) bool {
+	ln := strings.ToLower(strings.TrimSpace(nonce))
+	if ln == "" {
+		return false
+	}
+	if strings.Contains(strings.ToLower(rawURL), ln) {
+		return true
+	}
+	if dec, err := url.PathUnescape(rawURL); err == nil && strings.Contains(strings.ToLower(dec), ln) {
+		return true
+	}
+	return false
+}
+
+func filterExecSignals(signals []ExecSignal, nonce, rawURL string) []ExecSignal {
+	if !nonceInURL(rawURL, nonce) {
+		return signals
+	}
+	n := strings.TrimSpace(nonce)
+	var out []ExecSignal
+	for _, s := range signals {
+		if (strings.HasPrefix(s.Kind, "console:") || s.Kind == "dom:marker") && !strings.EqualFold(strings.TrimSpace(s.Message), n) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 // finalizeXSSVerdict decides confirmed/not from the captured signals and, when
 // confirmed, records browser-confirmed XSS evidence in the ledger. Split out
 // from verifyXSS so the verdict + ledger logic is unit-testable without a real
 // browser (the caller supplies the signals).
 func finalizeXSSVerdict(ctxID, rawURL, nonce, parameter string, signals []ExecSignal) tools.Result {
-	matched, ok := matchExecNonce(signals, nonce)
+	matched, ok := matchExecNonce(filterExecSignals(signals, nonce, rawURL), nonce)
 	if !ok {
 		msg := fmt.Sprintf("XSS NOT confirmed: no JavaScript execution signal carrying the nonce %q was observed.", nonce)
 		if len(signals) > 0 {
