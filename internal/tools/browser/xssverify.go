@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -123,13 +124,14 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 		}
 	}
 
+	var waitErr error
 	if method == "GET" {
 		// Navigate directly to the payload URL (original behavior).
 		if strings.TrimSpace(rawURL) != "" {
 			if err := s.page.Timeout(20 * time.Second).Navigate(rawURL); err != nil {
 				return tools.Result{Error: fmt.Sprintf("navigation to %q failed: %v", rawURL, err)}, nil
 			}
-			_ = s.page.Timeout(10 * time.Second).WaitStable(time.Second)
+			waitErr = s.page.Timeout(10 * time.Second).WaitStable(time.Second)
 		}
 	} else {
 		// Perform a real top-level POST navigation via a self-submitting,
@@ -147,7 +149,7 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 		if _, err := s.page.Timeout(10 * time.Second).Eval(`() => { const f = document.forms['xssverify']; if (!f) { return false; } setTimeout(() => f.submit(), 0); return true; }`); err != nil {
 			return tools.Result{Error: fmt.Sprintf("could not submit the POST form to %q: %v", rawURL, err)}, nil
 		}
-		_ = s.page.Timeout(15 * time.Second).WaitStable(time.Second)
+		waitErr = s.page.Timeout(15 * time.Second).WaitStable(time.Second)
 	}
 	if err := leaveLocalPage(s.page); err != nil {
 		return tools.Result{Error: err.Error()}, nil
@@ -156,7 +158,11 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 	// Dialogs and console messages fire asynchronously during/after load; poll a
 	// short window until the nonce matches (a dialog or console signal) or the
 	// deadline elapses.
-	deadline := time.Now().Add(3 * time.Second)
+	waitMS := 6000
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("XALGORIX_XSS_WAIT_MS"))); err == nil && v > 0 {
+		waitMS = v
+	}
+	deadline := time.Now().Add(time.Duration(waitMS) * time.Millisecond)
 	for time.Now().Before(deadline) {
 		if _, ok := matchExecNonce(filterExecSignals(execSignalsFor(ctxID), nonce, rawURL, data), nonce); ok {
 			break
@@ -179,7 +185,12 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 		}
 	}
 
-	return finalizeXSSVerdict(ctxID, rawURL, nonce, parameter, filterExecSignals(execSignalsFor(ctxID), nonce, rawURL, data)), nil
+	res := finalizeXSSVerdict(ctxID, rawURL, nonce, parameter, filterExecSignals(execSignalsFor(ctxID), nonce, rawURL, data))
+	if confirmed, _ := res.Metadata["xss_confirmed"].(bool); !confirmed && waitErr != nil {
+		res.Metadata["xss_oracle_incomplete"] = true
+		res.Output += fmt.Sprintf(" (oracle note: WaitStable did not settle: %v; treat as inconclusive)", waitErr)
+	}
+	return res, nil
 }
 
 func containsAfterUnescape(src, ln string) bool {

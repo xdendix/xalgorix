@@ -105,11 +105,13 @@ func ensureCurlPoC(args map[string]string, target, endpoint string, scanHeaders 
 		curl += " -H " + curlShellQuote(redactHeader(h))
 	}
 	curl += " " + curlShellQuote(reqURL)
+	header := "# Replayable request for the affected endpoint; the exact payload is in the exploitation proof.\n"
 	if method != "" && method != "GET" && method != "HEAD" {
 		curl += " --data '<body — see exploitation proof>'"
+		header = "# Template request (body not captured — fill from exploitation proof before replaying).\n"
 	}
 
-	block := "# Replayable request for the affected endpoint; the exact payload is in the exploitation proof.\n" + curl
+	block := header + curl
 	if existing := strings.TrimSpace(args["poc_script_code"]); existing != "" {
 		block += "\n\n" + redactPoCHeaders(existing, headers)
 	}
