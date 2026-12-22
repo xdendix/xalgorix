@@ -8,9 +8,9 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-10b981?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_macOS-111111?style=for-the-badge&logo=linux&logoColor=white)](#-installation)
 [![Xalgorix Cloud](https://img.shields.io/badge/Cloud-no_install-C51C39?style=for-the-badge)](https://www.xalgorix.com/?utm_source=github&utm_medium=readme&utm_campaign=oss_to_cloud&utm_content=hero_badge)
-[![GitHub stars](https://img.shields.io/github/stars/xalgorix/xalgorix?style=for-the-badge&logo=github&color=yellow)](https://github.com/xalgorix/xalgorix/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/xalgorix/xalgorix?style=for-the-badge&logo=github&color=blue)](https://github.com/xalgorix/xalgorix/network/members)
-[![GitHub release](https://img.shields.io/github/v/release/xalgorix/xalgorix?style=for-the-badge&logo=github&color=green)](https://github.com/xalgorix/xalgorix/releases)
+[![GitHub stars](https://img.shields.io/github/stars/xdendix/xalgorix?style=for-the-badge&logo=github&color=yellow)](https://github.com/xdendix/xalgorix/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/xdendix/xalgorix?style=for-the-badge&logo=github&color=blue)](https://github.com/xdendix/xalgorix/network/members)
+[![GitHub release](https://img.shields.io/github/v/release/xdendix/xalgorix?style=for-the-badge&logo=github&color=green)](https://github.com/xdendix/xalgorix/releases)
 
 </div>
 
@@ -28,7 +28,7 @@
   <a href="#self-host-or-cloud">☁️ Self-host or Cloud</a> ·
   <a href="#-faq">❓ FAQ</a> ·
   <a href="https://docs.xalgorix.com/?utm_source=github&utm_medium=readme&utm_campaign=oss_docs&utm_content=hero_nav">📖 Docs</a> ·
-  <a href="https://github.com/xalgorix/xalgorix/discussions">💬 Discussions</a>
+  <a href="https://github.com/xdendix/xalgorix/discussions">💬 Discussions</a>
 </p>
 
 | 🖥️ **Self-host** — this repo | ☁️ **[Xalgorix Cloud](https://www.xalgorix.com/?utm_source=github&utm_medium=readme&utm_campaign=oss_to_cloud&utm_content=two_ways_title)** — nothing to install |
@@ -100,7 +100,7 @@ Open `http://localhost:9137`. You **don't need an LLM key to start** — the das
 **Easiest — Docker Compose** (maps the port + a persistent volume for you):
 
 ```bash
-curl -sSLO https://raw.githubusercontent.com/xalgorix/xalgorix/main/docker-compose.yml
+curl -sSLO https://raw.githubusercontent.com/xdendix/xalgorix/main/docker-compose.yml
 docker compose up -d
 docker compose logs -f   # shows the generated admin password on first start
 ```
@@ -110,7 +110,7 @@ The image ships an extensive offensive-security toolset preinstalled (nmap, nucl
 **Or build from source** (needs Go 1.26+ and Node.js):
 
 ```bash
-git clone https://github.com/xalgorix/xalgorix.git
+git clone https://github.com/xdendix/xalgorix.git
 cd xalgorix
 make build
 sudo install -m 755 build/xalgorix /usr/local/bin/xalgorix
@@ -207,7 +207,7 @@ Xalgorix is free and open source — self-host it forever, no strings attached. 
 
 </div>
 
-If Xalgorix saves you a triage cycle, please **[⭐ star the repo](https://github.com/xalgorix/xalgorix)** — it genuinely helps others find it.
+If Xalgorix saves you a triage cycle, please **[⭐ star the repo](https://github.com/xdendix/xalgorix)** — it genuinely helps others find it.
 
 ## 🎯 Use Cases
 
@@ -287,7 +287,7 @@ On first run, if you don't set dashboard auth the container **generates a random
 A Helm chart is included in the repository at [`deploy/chart`](deploy/chart). There is no hosted chart repository, so install from a git checkout:
 
 ```bash
-git clone https://github.com/xalgorix/xalgorix.git
+git clone https://github.com/xdendix/xalgorix.git
 cd xalgorix
 helm install xalgorix deploy/chart \
   --namespace xalgorix --create-namespace \
@@ -320,7 +320,7 @@ go version
 ### 🔨 Build From Source
 
 ```bash
-git clone https://github.com/xalgorix/xalgorix.git
+git clone https://github.com/xdendix/xalgorix.git
 cd xalgorix
 make build
 sudo install -m 755 build/xalgorix /usr/local/bin/xalgorix
@@ -903,7 +903,7 @@ Xalgorix is released under the Apache License 2.0. See [LICENSE](LICENSE).
 | ☁️ Xalgorix Cloud | [www.xalgorix.com](https://www.xalgorix.com/?utm_source=github&utm_medium=readme&utm_campaign=oss_to_cloud&utm_content=links_table) · [pricing](https://www.xalgorix.com/pricing?utm_source=github&utm_medium=readme&utm_campaign=oss_to_cloud&utm_content=links_table_pricing) · [sample report](https://www.xalgorix.com/sample?utm_source=github&utm_medium=readme&utm_campaign=oss_to_cloud&utm_content=links_table_sample) |
 | 🤖 GitHub App     | [Free security review on every PR](https://github.com/apps/xalgorix)              |
 | 📖 Documentation | [docs.xalgorix.com](https://docs.xalgorix.com/?utm_source=github&utm_medium=readme&utm_campaign=oss_docs&utm_content=links_table)   |
-| 💬 Questions     | [GitHub Discussions](https://github.com/xalgorix/xalgorix/discussions)             |
-| 🐛 Issues        | [github.com/xalgorix/xalgorix/issues](https://github.com/xalgorix/xalgorix/issues) |
+| 💬 Questions     | [GitHub Discussions](https://github.com/xdendix/xalgorix/discussions)             |
+| 🐛 Issues        | [github.com/xdendix/xalgorix/issues](https://github.com/xdendix/xalgorix/issues) |
 | 🔒 Security      | [SECURITY.md](SECURITY.md) · [Disclosure program](https://www.xalgorix.com/vdp)    |
 | ☕ Support       | [buymeacoffee.com/xalgord](https://buymeacoffee.com/xalgord)                     |

@@ -47,7 +47,7 @@ test-ci:
 	go test ./... -race
 	go vet ./...
 	@if command -v staticcheck >/dev/null 2>&1; then staticcheck ./...; else echo "staticcheck not installed; skipping"; fi
-	go build ./cmd/xalgorix
+	@mkdir -p $(BUILD_DIR) && go build -o $(BUILD_DIR)/$(BINARY) ./cmd/xalgorix
 
 install: build
 	@echo "Installing $(BINARY) to /usr/local/bin..."

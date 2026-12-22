@@ -94,7 +94,7 @@ func CollectReconSummary(events []Event) ReconSummary {
 		lower := strings.ToLower(text)
 
 		for _, ip := range ipv4Re.FindAllString(text, -1) {
-			if validIPv4(ip) {
+			if validIPv4(ip) && !strings.HasPrefix(ip, "127.") && !strings.HasPrefix(ip, "0.") {
 				addUnique(&summary.IPAddresses, seenIP, ip, 40)
 			}
 		}
