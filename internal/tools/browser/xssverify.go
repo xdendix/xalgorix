@@ -92,6 +92,9 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 	if nonce == "" {
 		return tools.Result{Error: "nonce is required — inject a unique marker via alert()/confirm()/prompt() (e.g. alert('XV-8f3a')) and pass that same marker as nonce so execution can be confirmed unambiguously."}, nil
 	}
+	if len(nonce) < minExecNonceLen {
+		return tools.Result{Error: fmt.Sprintf("nonce must be at least %d characters to avoid accidental matches.", minExecNonceLen)}, nil
+	}
 
 	if err := checkNavigationURL(rawURL); err != nil {
 		return tools.Result{Error: err.Error()}, nil
@@ -104,7 +107,7 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 	}
 
 	// Clear stale signals so only this navigation can satisfy the match.
-	clearExecSignals(ctxID)
+	gen := clearExecSignals(ctxID)
 
 	// Decide GET vs POST. A request body (data) implies POST unless method says
 	// otherwise. The POST path is what lets verify_xss confirm POST-reflected XSS
@@ -155,7 +158,7 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 	// deadline elapses.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, ok := matchExecNonce(filterExecSignals(execSignalsFor(ctxID), nonce, rawURL), nonce); ok {
+		if _, ok := matchExecNonce(filterExecSignals(execSignalsFor(ctxID), nonce, rawURL, data), nonce); ok {
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -165,36 +168,59 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 	// (e.g. document.title=nonce or window.name=nonce) rather than firing a
 	// dialog or logging to the console. If nothing matched yet, read those
 	// markers once and record a signal when the nonce is present.
-	if _, ok := matchExecNonce(filterExecSignals(execSignalsFor(ctxID), nonce, rawURL), nonce); !ok && s.page != nil {
+	if _, ok := matchExecNonce(filterExecSignals(execSignalsFor(ctxID), nonce, rawURL, data), nonce); !ok && s.page != nil {
 		if res, err := s.page.Timeout(5 * time.Second).Eval(fmt.Sprintf(
 			`() => { const n = %s.toLowerCase(); const exact = %t; for (const v of [document.title, window.name, window.__xss == null ? "" : String(window.__xss)]) { const t = String(v).trim(); if (t && (exact ? t.toLowerCase() === n : t.toLowerCase().includes(n))) return t; } return ""; }`,
-			strconv.Quote(nonce), nonceInURL(rawURL, nonce),
+			strconv.Quote(nonce), nonceInInput(rawURL, data, nonce),
 		)); err == nil {
 			if v := res.Value.String(); v != "" {
-				recordExecSignal(ctxID, ExecSignal{Kind: "dom:marker", Message: v, At: time.Now()})
+				recordExecSignal(ctxID, ExecSignal{Kind: "dom:marker", Message: v, At: time.Now(), Gen: gen})
 			}
 		}
 	}
 
-	return finalizeXSSVerdict(ctxID, rawURL, nonce, parameter, execSignalsFor(ctxID)), nil
+	return finalizeXSSVerdict(ctxID, rawURL, nonce, parameter, filterExecSignals(execSignalsFor(ctxID), nonce, rawURL, data)), nil
 }
 
-func nonceInURL(rawURL, nonce string) bool {
-	ln := strings.ToLower(strings.TrimSpace(nonce))
-	if ln == "" {
-		return false
-	}
-	if strings.Contains(strings.ToLower(rawURL), ln) {
-		return true
-	}
-	if dec, err := url.PathUnescape(rawURL); err == nil && strings.Contains(strings.ToLower(dec), ln) {
-		return true
+func containsAfterUnescape(src, ln string) bool {
+	cur := src
+	for i := 0; i < 3; i++ {
+		if strings.Contains(strings.ToLower(cur), ln) {
+			return true
+		}
+		next := cur
+		if d, err := url.QueryUnescape(cur); err == nil {
+			if strings.Contains(strings.ToLower(d), ln) {
+				return true
+			}
+			next = d
+		} else if d, err := url.PathUnescape(cur); err == nil {
+			if strings.Contains(strings.ToLower(d), ln) {
+				return true
+			}
+			next = d
+		}
+		if next == cur {
+			break
+		}
+		cur = next
 	}
 	return false
 }
 
-func filterExecSignals(signals []ExecSignal, nonce, rawURL string) []ExecSignal {
-	if !nonceInURL(rawURL, nonce) {
+func nonceInInput(rawURL, data, nonce string) bool {
+	ln := strings.ToLower(strings.TrimSpace(nonce))
+	if ln == "" {
+		return false
+	}
+	if i := strings.IndexByte(rawURL, '#'); i >= 0 {
+		rawURL = rawURL[:i]
+	}
+	return containsAfterUnescape(rawURL, ln) || (data != "" && containsAfterUnescape(data, ln))
+}
+
+func filterExecSignals(signals []ExecSignal, nonce, rawURL, data string) []ExecSignal {
+	if !nonceInInput(rawURL, data, nonce) {
 		return signals
 	}
 	n := strings.TrimSpace(nonce)
@@ -213,7 +239,7 @@ func filterExecSignals(signals []ExecSignal, nonce, rawURL string) []ExecSignal 
 // from verifyXSS so the verdict + ledger logic is unit-testable without a real
 // browser (the caller supplies the signals).
 func finalizeXSSVerdict(ctxID, rawURL, nonce, parameter string, signals []ExecSignal) tools.Result {
-	matched, ok := matchExecNonce(filterExecSignals(signals, nonce, rawURL), nonce)
+	matched, ok := matchExecNonce(filterExecSignals(signals, nonce, rawURL, ""), nonce)
 	if !ok {
 		msg := fmt.Sprintf("XSS NOT confirmed: no JavaScript execution signal carrying the nonce %q was observed.", nonce)
 		if len(signals) > 0 {

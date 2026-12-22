@@ -670,6 +670,7 @@ func browserWaitContext(ctxID string) context.Context {
 // (not merely reflected), which the verify_xss action uses to confirm XSS.
 func setupDialogHandler(ctxID string, p *rod.Page) {
 	go p.EachEvent(func(e *proto.PageJavascriptDialogOpening) {
+		gen := currentExecSignalGen(ctxID)
 		dialogType := string(e.Type)
 		msg := e.Message
 		log.Printf("[browser] Auto-dismissing JS %s dialog: %q", dialogType, msg)
@@ -678,6 +679,7 @@ func setupDialogHandler(ctxID string, p *rod.Page) {
 			Message: msg,
 			URL:     e.URL,
 			At:      time.Now(),
+			Gen:     gen,
 		})
 		_ = proto.PageHandleJavaScriptDialog{
 			Accept:     true,
@@ -696,6 +698,7 @@ func setupDialogHandler(ctxID string, p *rod.Page) {
 func setupConsoleHandler(ctxID string, p *rod.Page) {
 	_ = proto.RuntimeEnable{}.Call(p)
 	go p.EachEvent(func(e *proto.RuntimeConsoleAPICalled) {
+		gen := currentExecSignalGen(ctxID)
 		var parts []string
 		for _, arg := range e.Args {
 			if arg == nil {
@@ -717,6 +720,7 @@ func setupConsoleHandler(ctxID string, p *rod.Page) {
 			Kind:    "console:" + string(e.Type),
 			Message: msg,
 			At:      time.Now(),
+			Gen:     gen,
 		})
 	})()
 }

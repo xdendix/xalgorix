@@ -65,6 +65,9 @@ func (a *Agent) oobVerifyTool(args map[string]string) (tools.Result, error) {
 	if class == "" {
 		return tools.Result{Error: "vuln_class is required (e.g. blind-sqli, blind-rce, blind-cmdi, xxe, blind-ssrf)"}, nil
 	}
+	if !isKnownOOBClass(class) {
+		return tools.Result{Error: "unsupported vuln_class (use blind-sqli, blind-rce, blind-cmdi, xxe, blind-ssrf, or blind-xss)", Metadata: map[string]any{"oob_confirmed": false}}, nil
+	}
 	primitive := normalizeExecutionPrimitive(args["execution_primitive"])
 	payload := strings.TrimSpace(args["payload_evidence"])
 	if err := validateOOBExecutionAttribution(token, class, primitive, payload); err != nil {
@@ -170,9 +173,7 @@ func tallyOOB(hits []oobsrv.Interaction) oobTally {
 				t.nonScannerHTTP++
 			}
 		default:
-			// Unknown protocol with a resolvable remote is treated like DNS —
-			// a lead, not scanner-attributable.
-			t.dns++
+			// Unknown protocol is counted in total only; never confirms.
 		}
 	}
 	return t
@@ -190,7 +191,15 @@ func (a *Agent) finalizeOOBVerdict(token, class, endpoint, parameter, role, exec
 	}
 
 	t := tallyOOB(hits)
+	if !isKnownOOBClass(class) {
+		return tools.Result{
+			Output:   fmt.Sprintf("Token %s: unsupported vuln_class %q — NOT confirmed.", token, class),
+			Metadata: map[string]any{"oob_confirmed": false, "oob_hits": t.total},
+		}
+	}
 	ssrf := isSSRFClass(class)
+	execClass := isExecutionOOBClass(class)
+	payloadBound := payloadEvidence != "" && strings.Contains(strings.ToLower(payloadEvidence), strings.ToLower(token))
 
 	var confirmed bool
 	var confidence float64
@@ -203,17 +212,16 @@ func (a *Agent) finalizeOOBVerdict(token, class, endpoint, parameter, role, exec
 		} else {
 			verdict = "only DNS-only / scanner-origin / origin-unassessed interactions arrived — SSRF NOT confirmed (leads only; re-test with redirects disabled and require a non-scanner HTTP hit)"
 		}
+	case t.nonScannerHTTP > 0:
+		confirmed, confidence = true, 0.9
+		verdict = fmt.Sprintf("non-scanner HTTP callback received (%d) — the target executed the payload out-of-band", t.nonScannerHTTP)
+	case execClass && t.dns > 0 && payloadBound:
+		confirmed, confidence = true, 0.75
+		verdict = fmt.Sprintf("DNS callback for the unique token received (%d) — the target's resolver looked up your callback, proving payload execution", t.dns)
+	case t.dns > 0:
+		verdict = "only DNS-only callback arrived without token-bound execution payload or HTTP origin assessment — NOT confirmed (leads only; require an assessed non-scanner HTTP hit)"
 	default:
-		switch {
-		case t.nonScannerHTTP > 0:
-			confirmed, confidence = true, 0.9
-			verdict = fmt.Sprintf("non-scanner HTTP callback received (%d) — the target executed the payload out-of-band", t.nonScannerHTTP)
-		case t.dns > 0:
-			confirmed, confidence = true, 0.75
-			verdict = fmt.Sprintf("DNS callback for the unique token received (%d) — the target's resolver looked up your callback, proving payload execution", t.dns)
-		default:
-			verdict = "only scanner-origin / origin-unassessed HTTP interactions arrived — NOT confirmed (a scanner-side hit is ambiguous); re-test so the callback is reached from the target"
-		}
+		verdict = "only scanner-origin / origin-unassessed / unknown-protocol interactions arrived — NOT confirmed (a scanner-side hit is ambiguous); re-test so the callback is reached from the target"
 	}
 
 	if !confirmed {
@@ -301,4 +309,16 @@ func normalizeBlindClass(s string) string {
 // (assessed-non-scanner-HTTP-only) verdict.
 func isSSRFClass(c string) bool {
 	return strings.Contains(c, "ssrf")
+}
+
+func isKnownOOBClass(c string) bool {
+	c = normalizeBlindClass(c)
+	if isExecutionOOBClass(c) || isSSRFClass(c) {
+		return true
+	}
+	switch c {
+	case "blind-sqli", "sqli", "xxe", "blind-xxe", "blind-xss", "xss":
+		return true
+	}
+	return false
 }

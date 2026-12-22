@@ -244,3 +244,42 @@ func TestFinalizeXSSVerdictRejectsEchoedConsoleAndDOMURL(t *testing.T) {
 		t.Fatalf("expected exact console marker confirmed, got %#v", res)
 	}
 }
+
+func TestMatchExecNonceLengthAndBoundary(t *testing.T) {
+	sigs := []ExecSignal{{Kind: "dialog:alert", Message: "abc 91234 XV-12"}}
+	for _, bad := range []string{"a", "123", "1234", "XV-1"} {
+		if _, ok := matchExecNonce(sigs, bad); ok {
+			t.Fatalf("nonce %q must not match %q", bad, sigs[0].Message)
+		}
+	}
+	if _, ok := matchExecNonce([]ExecSignal{{Kind: "dialog:alert", Message: "err: XV-1!"}}, "XV-1"); !ok {
+		t.Fatal("bounded XV-1 must match")
+	}
+}
+
+func TestFilterExecSignalsPOSTDoubleEncodeAndFragment(t *testing.T) {
+	postSig := []ExecSignal{{Kind: "console:log", Message: "echo XV-post99"}}
+	if got := filterExecSignals(postSig, "XV-post99", "https://app/x", "q=XV-post99"); len(got) != 0 {
+		t.Fatalf("POST echo must be filtered, got %#v", got)
+	}
+	dbl := []ExecSignal{{Kind: "dom:marker", Message: "log XV-99"}}
+	if got := filterExecSignals(dbl, "XV-99", "https://app/x?q=%2558%2556%252d99", ""); len(got) != 0 {
+		t.Fatalf("double-encoded URL echo must be filtered, got %#v", got)
+	}
+	frag := []ExecSignal{{Kind: "console:log", Message: "log XV-frag99"}}
+	if got := filterExecSignals(frag, "XV-frag99", "https://app/x#XV-frag99", ""); len(got) != 1 {
+		t.Fatalf("fragment-only nonce must not suppress signal, got %#v", got)
+	}
+}
+
+func TestExecSignalDropsStaleGen(t *testing.T) {
+	ctxID := "xss-gen-" + t.Name()
+	gen1 := clearExecSignals(ctxID)
+	gen2 := clearExecSignals(ctxID)
+	recordExecSignal(ctxID, ExecSignal{Kind: "dialog:alert", Message: "stale-nonce", Gen: gen1})
+	recordExecSignal(ctxID, ExecSignal{Kind: "dialog:alert", Message: "fresh-nonce", Gen: gen2})
+	got := execSignalsFor(ctxID)
+	if len(got) != 1 || got[0].Message != "fresh-nonce" {
+		t.Fatalf("expected only fresh-nonce, got %#v", got)
+	}
+}

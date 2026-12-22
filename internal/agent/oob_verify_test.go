@@ -187,3 +187,24 @@ func TestVerifyOOBDeclineCarriesTimingPivot(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalizeOOBVerdictRejectsDNSForNonExecAndUnknownClass(t *testing.T) {
+	for _, cls := range []string{"blind-sqli", "xxe", "blind-xss"} {
+		ag := newOOBAgent(t)
+		res := ag.finalizeOOBVerdict("tok-1", cls, "/api/x", "q", "user", "", "", []oobsrv.Interaction{dnsHit()})
+		if res.Metadata["oob_confirmed"] == true {
+			t.Fatalf("%s DNS-only must not confirm: %+v", cls, res)
+		}
+	}
+	ag := newOOBAgent(t)
+	unkProto := oobsrv.Interaction{Protocol: "ftp", RemoteAddr: "198.51.100.7", Time: time.Now()}
+	if res := ag.finalizeOOBVerdict("tok-2", "blind-rce", "/api/x", "q", "user", "runtime-api", "Runtime.getRuntime().exec('tok-2')", []oobsrv.Interaction{unkProto}); res.Metadata["oob_confirmed"] == true {
+		t.Fatalf("unknown protocol must not confirm: %+v", res)
+	}
+	if res := ag.finalizeOOBVerdict("tok-3", "custom-class", "/api/x", "q", "user", "", "", []oobsrv.Interaction{httpHit(true, false)}); res.Metadata["oob_confirmed"] == true {
+		t.Fatalf("unknown class must not confirm: %+v", res)
+	}
+	if res, _ := ag.oobVerifyTool(map[string]string{"token": "tok-3", "vuln_class": "custom-class"}); res.Error == "" {
+		t.Fatalf("unknown class must be rejected by tool: %+v", res)
+	}
+}
