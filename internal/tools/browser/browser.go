@@ -190,6 +190,7 @@ func CleanupContext(contextID string) {
 	s := browserStores[contextID]
 	browserStoresMu.RUnlock()
 	if s == nil {
+		cleanupExecSignalContext(contextID)
 		return
 	}
 	s.actionMu.Lock()
@@ -204,6 +205,7 @@ func CleanupContext(contextID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cleanupBrowserLocked(contextID, s)
+	cleanupExecSignalContext(contextID)
 }
 
 // Register adds browser tools to the registry.
@@ -513,8 +515,7 @@ func ensureBrowser(ctxID, proxy string) error {
 		ln = ln.
 			Delete("headless").     // Remove --headless set by Headless(true)
 			Set("headless", "new"). // Chrome 112+ new headless supports extensions
-			Set("load-extension", extDir).
-			Set("disable-extensions-except", extDir)
+			Set("load-extension", extDir)
 	}
 
 	upstream := browserUpstreamProxy(proxy)
@@ -652,7 +653,11 @@ func ensureBrowser(ctxID, proxy string) error {
 		}
 		leaseAttached = true
 	}
-	log.Printf("[browser] Standalone browser launched (extension=%v, lease_acquired=%v, egress_guard=%v)", extDir != "", leaseAcquired, egress != nil)
+	extensionConnected := extDir != "" && bridge.IsConnected()
+	log.Printf("[browser] Standalone browser launched (extension_configured=%v, extension_connected=%v, lease_acquired=%v, egress_guard=%v)", extDir != "", extensionConnected, leaseAcquired, egress != nil)
+	if extDir != "" && !extensionConnected {
+		log.Printf("[browser] Extension is not connected yet; extension-backed page actions may be unavailable")
+	}
 	return nil
 }
 
@@ -670,16 +675,15 @@ func browserWaitContext(ctxID string) context.Context {
 // (not merely reflected), which the verify_xss action uses to confirm XSS.
 func setupDialogHandler(ctxID string, p *rod.Page) {
 	go p.EachEvent(func(e *proto.PageJavascriptDialogOpening) {
-		gen := currentExecSignalGen(ctxID)
 		dialogType := string(e.Type)
 		msg := e.Message
-		log.Printf("[browser] Auto-dismissing JS %s dialog: %q", dialogType, msg)
+		log.Printf("[browser] Auto-dismissing JS %s dialog", dialogType)
 		recordExecSignal(ctxID, ExecSignal{
 			Kind:    "dialog:" + dialogType,
 			Message: msg,
 			URL:     e.URL,
 			At:      time.Now(),
-			Gen:     gen,
+			Gen:     execSignalGenForMessage(ctxID, msg),
 		})
 		_ = proto.PageHandleJavaScriptDialog{
 			Accept:     true,
@@ -698,7 +702,6 @@ func setupDialogHandler(ctxID string, p *rod.Page) {
 func setupConsoleHandler(ctxID string, p *rod.Page) {
 	_ = proto.RuntimeEnable{}.Call(p)
 	go p.EachEvent(func(e *proto.RuntimeConsoleAPICalled) {
-		gen := currentExecSignalGen(ctxID)
 		var parts []string
 		for _, arg := range e.Args {
 			if arg == nil {
@@ -720,7 +723,7 @@ func setupConsoleHandler(ctxID string, p *rod.Page) {
 			Kind:    "console:" + string(e.Type),
 			Message: msg,
 			At:      time.Now(),
-			Gen:     gen,
+			Gen:     execSignalGenForMessage(ctxID, msg),
 		})
 	})()
 }
@@ -1874,6 +1877,7 @@ func resetBrowserConnectionLocked(ctxID string, s *browserStore) {
 	if sc := scanctx.Get(ctxID); sc != nil && sc.Browser != nil {
 		sc.Browser.DropLease()
 	}
+	cleanupExecSignalContext(ctxID)
 }
 
 // CleanupBrowser safely closes any open browser and resets state.

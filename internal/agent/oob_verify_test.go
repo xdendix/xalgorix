@@ -36,8 +36,8 @@ func TestFinalizeOOBVerdict(t *testing.T) {
 		{"ssrf scanner-origin HTTP does not confirm", "ssrf", []oobsrv.Interaction{httpHit(true, true)}, false},
 		{"ssrf origin-unassessed HTTP does not confirm", "blind-ssrf", []oobsrv.Interaction{httpHit(false, false)}, false},
 		{"blind-rce non-scanner HTTP confirms", "blind-rce", []oobsrv.Interaction{httpHit(true, false)}, true},
-		{"blind-rce DNS callback confirms", "blind-rce", []oobsrv.Interaction{dnsHit()}, true},
-		{"blind-cmdi DNS callback confirms", "blind-cmdi", []oobsrv.Interaction{dnsHit()}, true},
+		{"blind-rce DNS callback is a lead, not proof", "blind-rce", []oobsrv.Interaction{dnsHit()}, false},
+		{"blind-cmdi DNS callback is a lead, not proof", "blind-cmdi", []oobsrv.Interaction{dnsHit()}, false},
 		{"blind-rce scanner-origin only does not confirm", "blind-rce", []oobsrv.Interaction{httpHit(true, true)}, false},
 		{"no interactions", "blind-sqli", nil, false},
 	}
@@ -172,6 +172,7 @@ func TestVerifyOOBDeclineCarriesTimingPivot(t *testing.T) {
 	declines := []string{
 		"only DNS-only / scanner-origin / origin-unassessed interactions arrived — SSRF NOT confirmed (leads only; re-test with redirects disabled and require a non-scanner HTTP hit)",
 		"only scanner-origin / origin-unassessed HTTP interactions arrived — NOT confirmed (a scanner-side hit is ambiguous); re-test so the callback is reached from the target",
+		"only DNS callback arrived — NOT confirmed because the DNS resolver's origin cannot be attributed to the target",
 	}
 	for _, verdict := range declines {
 		if !strings.Contains(verdict, "NOT confirmed") {
@@ -206,5 +207,10 @@ func TestFinalizeOOBVerdictRejectsDNSForNonExecAndUnknownClass(t *testing.T) {
 	}
 	if res, _ := ag.oobVerifyTool(map[string]string{"token": "tok-3", "vuln_class": "custom-class"}); res.Error == "" {
 		t.Fatalf("unknown class must be rejected by tool: %+v", res)
+	}
+	for _, class := range []string{"unrelated-rce", "custom-ssrf", "blind-sqli-extra"} {
+		if isKnownOOBClass(class) {
+			t.Errorf("unknown class %q was accepted", class)
+		}
 	}
 }

@@ -107,8 +107,12 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 		return tools.Result{Error: "browser not launched — run browser_action command=launch first, then verify_xss with the URL carrying your payload."}, nil
 	}
 
-	// Clear stale signals so only this navigation can satisfy the match.
-	gen := clearExecSignals(ctxID)
+	// Reserve the nonce before clearing so a duplicate verification cannot
+	// erase a currently active oracle or advance its generation.
+	gen, reserved := beginExecSignalVerification(ctxID, nonce)
+	if !reserved {
+		return tools.Result{Error: "nonce was already used by this browser scan; use a fresh nonce so delayed browser events cannot be attributed to this verification."}, nil
+	}
 
 	// Decide GET vs POST. A request body (data) implies POST unless method says
 	// otherwise. The POST path is what lets verify_xss confirm POST-reflected XSS
@@ -185,7 +189,7 @@ func verifyXSS(ctxID, rawURL, nonce, parameter, data, method string) (tools.Resu
 		}
 	}
 
-	res := finalizeXSSVerdict(ctxID, rawURL, nonce, parameter, filterExecSignals(execSignalsFor(ctxID), nonce, rawURL, data))
+	res := finalizeXSSVerdict(ctxID, rawURL, data, nonce, parameter, execSignalsFor(ctxID))
 	if confirmed, _ := res.Metadata["xss_confirmed"].(bool); !confirmed && waitErr != nil {
 		res.Metadata["xss_oracle_incomplete"] = true
 		res.Output += fmt.Sprintf(" (oracle note: WaitStable did not settle: %v; treat as inconclusive)", waitErr)
@@ -224,39 +228,116 @@ func nonceInInput(rawURL, data, nonce string) bool {
 	if ln == "" {
 		return false
 	}
-	if i := strings.IndexByte(rawURL, '#'); i >= 0 {
-		rawURL = rawURL[:i]
-	}
 	return containsAfterUnescape(rawURL, ln) || (data != "" && containsAfterUnescape(data, ln))
 }
 
-func filterExecSignals(signals []ExecSignal, nonce, rawURL, data string) []ExecSignal {
-	if !nonceInInput(rawURL, data, nonce) {
-		return signals
+func nonceInServerInput(rawURL, data, nonce string) bool {
+	if i := strings.IndexByte(rawURL, '#'); i >= 0 {
+		rawURL = rawURL[:i]
 	}
+	return nonceInInput(rawURL, data, nonce)
+}
+
+func filterExecSignals(signals []ExecSignal, nonce, rawURL, data string) []ExecSignal {
 	n := strings.TrimSpace(nonce)
+	inputs := xssInputEchoes(rawURL, data)
 	var out []ExecSignal
 	for _, s := range signals {
-		if (strings.HasPrefix(s.Kind, "console:") || s.Kind == "dom:marker") && !strings.EqualFold(strings.TrimSpace(s.Message), n) {
-			continue
+		message := strings.TrimSpace(s.Message)
+		switch {
+		case strings.HasPrefix(s.Kind, "console:"):
+			if nonceInServerInput(rawURL, data, nonce) && !strings.EqualFold(message, n) {
+				continue
+			}
+		case s.Kind == "dom:marker":
+			// A DOM marker carrying the submitted nonce is indistinguishable
+			// from an application echo when that nonce was part of the input.
+			if nonceInInput(rawURL, data, nonce) && strings.Contains(strings.ToLower(message), strings.ToLower(n)) {
+				continue
+			}
+		case strings.HasPrefix(s.Kind, "dialog:"):
+			// Keep execution dialogs, but reject an application that merely
+			// alerts the submitted URL or body verbatim (for example
+			// alert(location.href), alert(location.search), or alert(body).
+			echo := false
+			for _, input := range inputs {
+				if input != "" && equalAfterUnescape(message, strings.TrimSpace(input)) {
+					echo = true
+					break
+				}
+			}
+			if echo {
+				continue
+			}
 		}
 		out = append(out, s)
 	}
 	return out
 }
 
+func xssInputEchoes(rawURL, data string) []string {
+	echoes := []string{rawURL, data}
+	if u, err := url.Parse(rawURL); err == nil {
+		echoes = append(echoes, u.String(), u.RequestURI(), u.EscapedPath(), u.Path)
+		if u.Path == "" {
+			withSlash := *u
+			withSlash.Path = "/"
+			echoes = append(echoes, withSlash.String())
+		} else if strings.HasSuffix(u.Path, "/") {
+			withoutSlash := *u
+			withoutSlash.Path = strings.TrimSuffix(u.Path, "/")
+			echoes = append(echoes, withoutSlash.String())
+		} else {
+			withSlash := *u
+			withSlash.Path += "/"
+			echoes = append(echoes, withSlash.String())
+		}
+		if u.RawQuery != "" || u.ForceQuery {
+			echoes = append(echoes, "?"+u.RawQuery)
+			if decoded, err := url.QueryUnescape(u.RawQuery); err == nil {
+				echoes = append(echoes, "?"+decoded)
+			}
+		}
+		if u.Fragment != "" {
+			echoes = append(echoes, "#"+u.EscapedFragment(), "#"+u.Fragment)
+		}
+	}
+	if data != "" {
+		if decoded, err := url.QueryUnescape(data); err == nil {
+			echoes = append(echoes, decoded)
+		}
+	}
+	return echoes
+}
+
+func equalAfterUnescape(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	for i := 0; i < 4; i++ {
+		if strings.EqualFold(a, b) {
+			return true
+		}
+		next, err := url.PathUnescape(b)
+		if err != nil || next == b {
+			break
+		}
+		b = next
+	}
+	return false
+}
+
 // finalizeXSSVerdict decides confirmed/not from the captured signals and, when
 // confirmed, records browser-confirmed XSS evidence in the ledger. Split out
 // from verifyXSS so the verdict + ledger logic is unit-testable without a real
 // browser (the caller supplies the signals).
-func finalizeXSSVerdict(ctxID, rawURL, nonce, parameter string, signals []ExecSignal) tools.Result {
-	matched, ok := matchExecNonce(filterExecSignals(signals, nonce, rawURL, ""), nonce)
+func finalizeXSSVerdict(ctxID, rawURL, data, nonce, parameter string, signals []ExecSignal) tools.Result {
+	matched, ok := matchExecNonce(filterExecSignals(signals, nonce, rawURL, data), nonce)
 	if !ok {
 		msg := fmt.Sprintf("XSS NOT confirmed: no JavaScript execution signal carrying the nonce %q was observed.", nonce)
 		if len(signals) > 0 {
 			msg += fmt.Sprintf(" %d unrelated signal(s) were observed — check that your payload emits exactly this nonce.", len(signals))
 		} else {
-			msg += " The payload may be reflected but not executing (encoded/sanitized/CSP-blocked). Try an execution oracle carrying the nonce: a dialog (\"'><script>alert('" + nonce + "')</script>\"), a console call (console.log('" + nonce + "')), or a DOM marker (document.title='" + nonce + "')."
+			msg += " The payload may be reflected but not executing (encoded/sanitized/CSP-blocked). Try an execution oracle carrying the nonce: a dialog (\"'><script>alert('" + nonce + "')</script>\") or a console call (console.log('" + nonce + "')). A DOM marker is only accepted when it is distinguishable from the submitted input."
 		}
 		return tools.Result{Output: msg, Metadata: map[string]any{"xss_confirmed": false}}
 	}

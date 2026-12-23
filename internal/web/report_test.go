@@ -165,6 +165,15 @@ func TestCollectReconReportSummary_IPAddresses(t *testing.T) {
 			name:   "invalid octet rejected",
 			events: []WSEvent{{Type: "tool_result", Output: "999.999.999.999 is not valid"}},
 		},
+		{
+			name:   "version and noncanonical address rejected",
+			events: []WSEvent{{Type: "tool_result", Output: "version 1.2.3.4 and 010.0.0.1"}},
+		},
+		{
+			name:    "private and link-local addresses remain reportable",
+			events:  []WSEvent{{Type: "tool_result", Output: "nmap found 10.0.0.1 and 169.254.169.254; version v1.2.3.4"}},
+			wantIPs: []string{"10.0.0.1", "169.254.169.254"},
+		},
 	}
 
 	for _, tt := range tests {

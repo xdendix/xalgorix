@@ -18,10 +18,13 @@
 //   - blind RCE / CMDi: the caller must additionally supply the exact
 //     callback-bearing payload and identify an OS/runtime/template execution
 //     primitive. A RUNSCRIPT/URL/XML/webhook fetch is rejected as RCE evidence:
-//     it proves the fetch primitive, not arbitrary code execution.
+//     it proves the fetch primitive, not arbitrary code execution. DNS-only
+//     callbacks are leads, not confirmation; require assessed non-scanner HTTP
+//     or pivot to verify_timing when the runtime supports a delay control.
 //   - XXE / SQLi / XSS: the callback is embedded in a class-specific
-//     target-side payload, so a genuine non-scanner callback can prove that
-//     primitive executed. Scanner-origin-only hits do NOT confirm.
+//     target-side payload, so an assessed non-scanner HTTP callback can prove
+//     that primitive executed. DNS-only, scanner-origin, and unassessed hits do
+//     NOT confirm.
 package agent
 
 import (
@@ -42,7 +45,7 @@ type oobPollFunc func(string) []oobsrv.Interaction
 func (a *Agent) registerOOBVerifyTool(reg *tools.Registry) {
 	reg.Register(&tools.Tool{
 		Name:        "verify_oob",
-		Description: "Confirm a BLIND vulnerability out-of-band and record it in the ledger. Workflow: (1) oob_callback action=generate; (2) plant that callback in the exact target-side payload; (3) call verify_oob with token, vuln_class, endpoint, parameter, and the exact callback-bearing payload. For SSRF an assessed non-scanner HTTP interaction is required. For blind RCE/CMDi, execution_primitive and payload_evidence are mandatory: only os-command, runtime-api, or template-execution with a visible execution expression can prove RCE. RUNSCRIPT FROM/URL, XML SYSTEM, webhook/URL, database-network, or other fetch-only callbacks prove their actual SQL/XXE/SSRF primitive, never RCE. This is the primary confirmer for classes that leave no in-band signal.",
+		Description: "Confirm a BLIND vulnerability out-of-band and record it in the ledger. Workflow: (1) oob_callback action=generate; (2) plant that callback in the exact target-side payload; (3) call verify_oob with token, vuln_class, endpoint, parameter, and the exact callback-bearing payload. DNS-only callbacks are leads, never confirmation: require an assessed non-scanner HTTP callback for every class. For blind RCE/CMDi, execution_primitive and payload_evidence are mandatory: only os-command, runtime-api, or template-execution with a visible execution expression can prove RCE. If only DNS arrives, pivot to verify_timing with a server-native delay control when possible; otherwise drop the lead. RUNSCRIPT FROM/URL, XML SYSTEM, webhook/URL, database-network, or other fetch-only callbacks prove their actual SQL/XXE/SSRF primitive, never RCE.",
 		Parameters: []tools.Parameter{
 			{Name: "token", Description: "The token from oob_callback action=generate, planted in the payload.", Required: true},
 			{Name: "vuln_class", Description: "Blind class under test: blind-sqli, blind-rce, blind-cmdi, xxe, blind-ssrf (or ssrf), blind-xss.", Required: true},
@@ -90,8 +93,13 @@ func normalizeExecutionPrimitive(s string) string {
 
 func isExecutionOOBClass(class string) bool {
 	class = normalizeBlindClass(class)
-	return strings.Contains(class, "rce") || strings.Contains(class, "cmdi") ||
-		strings.Contains(class, "command-injection") || strings.Contains(class, "code-execution")
+	switch class {
+	case "rce", "blind-rce", "cmdi", "blind-cmdi", "command-injection",
+		"blind-command-injection", "code-execution", "blind-code-execution":
+		return true
+	default:
+		return false
+	}
 }
 
 // validateOOBExecutionAttribution prevents a callback from crossing a
@@ -198,8 +206,6 @@ func (a *Agent) finalizeOOBVerdict(token, class, endpoint, parameter, role, exec
 		}
 	}
 	ssrf := isSSRFClass(class)
-	execClass := isExecutionOOBClass(class)
-	payloadBound := payloadEvidence != "" && strings.Contains(strings.ToLower(payloadEvidence), strings.ToLower(token))
 
 	var confirmed bool
 	var confidence float64
@@ -215,11 +221,8 @@ func (a *Agent) finalizeOOBVerdict(token, class, endpoint, parameter, role, exec
 	case t.nonScannerHTTP > 0:
 		confirmed, confidence = true, 0.9
 		verdict = fmt.Sprintf("non-scanner HTTP callback received (%d) — the target executed the payload out-of-band", t.nonScannerHTTP)
-	case execClass && t.dns > 0 && payloadBound:
-		confirmed, confidence = true, 0.75
-		verdict = fmt.Sprintf("DNS callback for the unique token received (%d) — the target's resolver looked up your callback, proving payload execution", t.dns)
 	case t.dns > 0:
-		verdict = "only DNS-only callback arrived without token-bound execution payload or HTTP origin assessment — NOT confirmed (leads only; require an assessed non-scanner HTTP hit)"
+		verdict = "only DNS callback arrived — NOT confirmed because the DNS resolver's origin cannot be attributed to the target (leads only; require an assessed non-scanner HTTP hit)"
 	default:
 		verdict = "only scanner-origin / origin-unassessed / unknown-protocol interactions arrived — NOT confirmed (a scanner-side hit is ambiguous); re-test so the callback is reached from the target"
 	}
@@ -308,7 +311,12 @@ func normalizeBlindClass(s string) string {
 // isSSRFClass reports whether a class should be held to the stricter SSRF
 // (assessed-non-scanner-HTTP-only) verdict.
 func isSSRFClass(c string) bool {
-	return strings.Contains(c, "ssrf")
+	switch normalizeBlindClass(c) {
+	case "ssrf", "blind-ssrf":
+		return true
+	default:
+		return false
+	}
 }
 
 func isKnownOOBClass(c string) bool {

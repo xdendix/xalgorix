@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -9,6 +10,64 @@ import (
 	"sync"
 	"testing"
 )
+
+func TestAuthzMatrixRefusesMutationsWithoutSuccessfulBaseline(t *testing.T) {
+	var methods []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	ag := newAuthzAgent(t, true)
+	res, err := ag.authzMatrixTool(map[string]string{"url": srv.URL + "/api/item/1", "method": "DELETE"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(res.Error, "authorized-state baseline returned HTTP 503") {
+		t.Fatalf("missing explicit baseline failure: %+v", res)
+	}
+	if len(methods) != 1 || methods[0] != http.MethodGet {
+		t.Fatalf("mutating probes ran without a valid baseline: %v", methods)
+	}
+}
+
+func TestAuthzMatrixFailedStateRecheckIsInconclusive(t *testing.T) {
+	var gets int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			gets++
+			if gets > 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"id":1,"state":"open"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	ag := newAuthzAgent(t, true)
+	res, err := ag.authzMatrixTool(map[string]string{
+		"url": srv.URL + "/api/item/1", "method": "PUT", "body": `{"state":"closed"}`,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got, _ := res.Metadata["recorded_hypotheses"].(int); got != 0 {
+		t.Fatalf("failed state controls must not confirm access: %v\n%s", got, res.Output)
+	}
+	if !strings.Contains(res.Output, "state recheck request failed") {
+		t.Fatalf("failed state control was not reported: %s", res.Output)
+	}
+}
 
 func TestAuthzMatrix_NoFalsePositiveWhenRoleAMutatesState(t *testing.T) {
 	var mu sync.Mutex

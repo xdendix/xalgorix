@@ -368,10 +368,31 @@ func TestExecuteResponseHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	for _, want := range []string{"X-Powered-By: PHP/7.4", "Server: nginx/1.18", "Set-Cookie: session=abc123; HttpOnly"} {
+	for _, want := range []string{"X-Powered-By: PHP/7.4", "Server: nginx/1.18", "Set-Cookie: session=***REDACTED***; HttpOnly"} {
 		if !strings.Contains(result.Output, want) {
 			t.Errorf("output missing %q", want)
 		}
+	}
+	if strings.Contains(result.Output, "abc123") {
+		t.Fatalf("Set-Cookie value leaked into response output: %s", result.Output)
+	}
+}
+
+func TestRedactResponseHeader(t *testing.T) {
+	tests := []struct {
+		name, header, value, want string
+	}{
+		{"set-cookie keeps flags and cookie name", "Set-Cookie", "session=secret123; Path=/; HttpOnly; Secure", "session=***REDACTED***; Path=/; HttpOnly; Secure"},
+		{"authorization is hidden", "Authorization", "Bearer secret123", "***REDACTED***"},
+		{"api key is hidden", "X-API-Key", "secret123", "***REDACTED***"},
+		{"ordinary header remains intact", "Content-Type", "application/json", "application/json"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := redactResponseHeader(tc.header, tc.value); got != tc.want {
+				t.Fatalf("redactResponseHeader(%q, %q) = %q, want %q", tc.header, tc.value, got, tc.want)
+			}
+		})
 	}
 }
 

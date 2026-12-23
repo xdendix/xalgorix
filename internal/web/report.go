@@ -369,6 +369,7 @@ func (s reconReportSummary) hasData() bool {
 
 var (
 	ipv4Re      = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	versionIPv4 = regexp.MustCompile(`(?i)(?:\b(?:version|ver|release)\s*[:=]?\s*|\bv)(\d{1,3}(?:\.\d{1,3}){3})\b`)
 	dnsRecordRe = regexp.MustCompile(`(?i)\b([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+\.?)\s+(?:\d+\s+)?(?:in\s+)?(a|aaaa|cname|mx|ns|txt|soa)\s+(\S[^\r\n]{0,159})`)
 	openPortRe  = regexp.MustCompile(`(?im)\b([0-9]{1,5})/(tcp|udp)\s+open\s+([^\s]+)?([^\r\n]{0,100})`)
 )
@@ -431,7 +432,7 @@ func collectReconReportSummary(events []WSEvent) reconReportSummary {
 		lower := strings.ToLower(text)
 
 		for _, ip := range ipv4Re.FindAllString(text, -1) {
-			if validIPv4(ip) && !strings.HasPrefix(ip, "127.") && !strings.HasPrefix(ip, "0.") {
+			if validIPv4(ip) && !strings.HasPrefix(ip, "127.") && !strings.HasPrefix(ip, "0.") && !isVersionIPv4(text, ip) {
 				addUnique(&summary.IPAddresses, seenIP, ip, 40)
 			}
 		}
@@ -492,6 +493,15 @@ func addUnique(values *[]string, seen map[string]bool, value string, max int) {
 func validIPv4(ip string) bool {
 	addr, err := netip.ParseAddr(ip)
 	return err == nil && addr.Is4()
+}
+
+func isVersionIPv4(text, ip string) bool {
+	for _, match := range versionIPv4.FindAllStringSubmatch(text, -1) {
+		if len(match) > 1 && match[1] == ip {
+			return true
+		}
+	}
+	return false
 }
 
 // methodologyPhaseNames maps phase number to name for report display. It

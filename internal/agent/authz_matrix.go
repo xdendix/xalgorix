@@ -46,6 +46,7 @@ type authzResult struct {
 	resp           *httpclient.RawResponse
 	mutationBefore *httpclient.RawResponse
 	mutation       *httpclient.RawResponse
+	mutationErr    error
 	err            error
 }
 
@@ -210,10 +211,20 @@ func (a *Agent) authzMatrixTool(args map[string]string) (tools.Result, error) {
 		if a.ctx != nil && a.ctx.Err() != nil {
 			return tools.Result{Error: "scan canceled during authorization matrix"}, nil
 		}
-		mutationBaseline, _ = a.sendRaw(httpclient.RawRequest{
+		mutationBaseline, err = a.sendRaw(httpclient.RawRequest{
 			Method: "GET", URL: u.String(), Headers: mergeHeaders(extra, identities[baselineIdx].headers),
 			FollowRedirects: false, TimeoutSec: 30,
 		})
+		if err != nil {
+			return tools.Result{Error: fmt.Sprintf("authz_matrix: authorized-state baseline request failed; refusing mutating probes: %v", err)}, nil
+		}
+		if mutationBaseline == nil || mutationBaseline.StatusCode < 200 || mutationBaseline.StatusCode >= 300 {
+			status := 0
+			if mutationBaseline != nil {
+				status = mutationBaseline.StatusCode
+			}
+			return tools.Result{Error: fmt.Sprintf("authz_matrix: authorized-state baseline returned HTTP %d; refusing mutating probes without a successful control", status)}, nil
+		}
 		currentState = mutationBaseline
 		sentAny = true
 	}
@@ -244,8 +255,8 @@ func (a *Agent) authzMatrixTool(args map[string]string) (tools.Result, error) {
 				observerHeaders = identities[baselineIdx].headers
 			}
 			result.mutationBefore = currentState
-			result.mutation = a.recheckMutation(u.String(), extra, observerHeaders)
-			if result.mutation != nil {
+			result.mutation, result.mutationErr = a.recheckMutation(u.String(), extra, observerHeaders)
+			if result.mutationErr == nil && result.mutation != nil {
 				currentState = result.mutation
 			}
 		}
@@ -316,15 +327,21 @@ func isMutatingMethod(method string) bool {
 	}
 }
 
-func (a *Agent) recheckMutation(target string, extra, creds map[string]string) *httpclient.RawResponse {
+func (a *Agent) recheckMutation(target string, extra, creds map[string]string) (*httpclient.RawResponse, error) {
 	resp, err := a.sendRaw(httpclient.RawRequest{
 		Method: "GET", URL: target, Headers: mergeHeaders(extra, creds),
 		FollowRedirects: false, TimeoutSec: 30,
 	})
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return resp
+	if resp == nil {
+		return nil, fmt.Errorf("state recheck returned no response")
+	}
+	if resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode >= 500 {
+		return resp, fmt.Errorf("state recheck returned HTTP %d", resp.StatusCode)
+	}
+	return resp, nil
 }
 
 var credentialHeaderNames = map[string]bool{
@@ -428,7 +445,12 @@ func (a *Agent) analyzeAuthzMatrix(u *url.URL, method, parameter, expect string,
 			pre = mutationBaseline
 		}
 		verdict, broken, confidence := classifyAccess(baseline, r.resp, pre, r.mutation)
-		if !broken && mutating && r.resp.StatusCode >= 200 && r.resp.StatusCode < 300 {
+		if mutating && r.mutationErr != nil {
+			verdict = fmt.Sprintf("state recheck request failed (%v); mutation result is inconclusive", r.mutationErr)
+			broken = false
+			confidence = 0
+		}
+		if !broken && mutating && r.mutationErr == nil && r.resp.StatusCode >= 200 && r.resp.StatusCode < 300 {
 			if isDeleteStateChanged(method, pre, r.mutation) {
 				verdict = "DELETE succeeded and GET state changed from 2xx to 404/410 — likely broken access control"
 				broken = true

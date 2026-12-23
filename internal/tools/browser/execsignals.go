@@ -7,11 +7,8 @@ import (
 )
 
 // ExecSignal is a captured client-side JavaScript execution signal. Today that
-// is a JavaScript dialog (alert/confirm/prompt) opened during navigation —
-// the strongest, simplest proof that an injected payload actually EXECUTED in
-// the browser, as opposed to merely being reflected in the HTTP response. This
-// is what turns an XSS candidate into a confirmed finding and is exactly the
-// gap that keeps reflection-only scanners' XSS precision low.
+// is a JavaScript dialog, console call, or DOM marker observed during
+// navigation. These distinguish an executed payload from mere HTTP reflection.
 type ExecSignal struct {
 	Kind    string    // "dialog:alert" | "dialog:confirm" | "dialog:prompt" | "dialog:beforeunload"
 	Message string    // the dialog text (carries the payload's nonce)
@@ -23,20 +20,87 @@ type ExecSignal struct {
 const maxExecSignalsPerCtx = 50
 
 var (
-	execSignalsMu sync.Mutex
-	execSignals   = map[string][]ExecSignal{}
-	execSignalGen = map[string]uint64{}
+	execSignalsMu    sync.Mutex
+	execSignals      = map[string][]ExecSignal{}
+	execSignalGen    = map[string]uint64{}
+	execSignalNonces = map[string]map[string]uint64{}
 )
 
-// recordExecSignal appends a signal for a scan context, bounded so a page that
-// loops alert() cannot grow memory without limit.
-func currentExecSignalGen(ctxID string) uint64 {
-	if ctxID == "" {
-		return 0
+func registerExecSignalNonce(ctxID, nonce string, gen uint64) bool {
+	if ctxID == "" || strings.TrimSpace(nonce) == "" {
+		return false
 	}
 	execSignalsMu.Lock()
 	defer execSignalsMu.Unlock()
-	return execSignalGen[ctxID]
+	nonces := execSignalNonces[ctxID]
+	if nonces == nil {
+		nonces = make(map[string]uint64)
+		execSignalNonces[ctxID] = nonces
+	}
+	key := strings.ToLower(strings.TrimSpace(nonce))
+	if _, exists := nonces[key]; exists {
+		return false
+	}
+	nonces[key] = gen
+	return true
+}
+
+func beginExecSignalVerification(ctxID, nonce string) (uint64, bool) {
+	if ctxID == "" || strings.TrimSpace(nonce) == "" {
+		return 0, false
+	}
+	key := strings.ToLower(strings.TrimSpace(nonce))
+	execSignalsMu.Lock()
+	defer execSignalsMu.Unlock()
+	nonces := execSignalNonces[ctxID]
+	if nonces != nil {
+		if _, exists := nonces[key]; exists {
+			return execSignalGen[ctxID], false
+		}
+	} else {
+		nonces = make(map[string]uint64)
+		execSignalNonces[ctxID] = nonces
+	}
+	delete(execSignals, ctxID)
+	execSignalGen[ctxID]++
+	gen := execSignalGen[ctxID]
+	nonces[key] = gen
+	return gen, true
+}
+
+// execSignalGenForMessage attributes delayed CDP events to the generation whose
+// nonce appears in the event, rather than the generation active when the event
+// callback eventually runs.
+func execSignalGenForMessage(ctxID, message string) uint64 {
+	execSignalsMu.Lock()
+	defer execSignalsMu.Unlock()
+	gen := execSignalGen[ctxID]
+	lowerMessage := strings.ToLower(message)
+	longest := 0
+	for nonce, candidate := range execSignalNonces[ctxID] {
+		if hasNonceBoundary(lowerMessage, nonce) &&
+			(len(nonce) > longest || (len(nonce) == longest && candidate > gen)) {
+			longest = len(nonce)
+			gen = candidate
+		}
+	}
+	return gen
+}
+
+func hasNonceBoundary(message, nonce string) bool {
+	for offset := 0; offset <= len(message)-len(nonce); {
+		i := strings.Index(message[offset:], nonce)
+		if i < 0 {
+			return false
+		}
+		pos := offset + i
+		end := pos + len(nonce)
+		if (pos == 0 || isNonceBoundary(message[pos-1])) && (end == len(message) || isNonceBoundary(message[end])) {
+			return true
+		}
+		offset = pos + 1
+	}
+	return false
 }
 
 func recordExecSignal(ctxID string, s ExecSignal) {
@@ -64,6 +128,17 @@ func clearExecSignals(ctxID string) uint64 {
 	delete(execSignals, ctxID)
 	execSignalGen[ctxID]++
 	return execSignalGen[ctxID]
+}
+
+func cleanupExecSignalContext(ctxID string) {
+	if ctxID == "" {
+		return
+	}
+	execSignalsMu.Lock()
+	delete(execSignals, ctxID)
+	delete(execSignalGen, ctxID)
+	delete(execSignalNonces, ctxID)
+	execSignalsMu.Unlock()
 }
 
 // execSignalsFor returns a copy of the recorded signals for a context.

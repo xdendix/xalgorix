@@ -602,6 +602,7 @@ var securitySignalSubstrings = []string{
 	"warning:", "internal server error", "stacktrace",
 	// endpoints
 	"http://", "https://",
+	"endpoint:", "endpoints:", "parameter:", "parameters:", "param:", "route:", "url:",
 }
 
 var (
@@ -643,8 +644,7 @@ func extractSecuritySignal(content string, budget int) string {
 	head := trimToValidUTF8(content, hb)
 
 	seen := make(map[string]bool)
-	signal := make([]string, 0, 16)
-	used := len(head) + len(separator)
+	var signal []string
 	for _, ln := range strings.Split(content, "\n") {
 		t := strings.TrimSpace(ln)
 		if len(t) < 8 || !lineHasSecuritySignal(t) {
@@ -654,18 +654,47 @@ func extractSecuritySignal(content string, budget int) string {
 		if seen[t] {
 			continue
 		}
-		if used+len(t)+1 > budget {
-			break
-		}
 		seen[t] = true
 		signal = append(signal, t)
-		used += len(t) + 1
 	}
 
 	if len(signal) == 0 {
 		return trimToValidUTF8(content, budget)
 	}
-	return trimToValidUTF8(head+separator+strings.Join(signal, "\n"), budget)
+
+	used := len(head) + len(separator)
+	selected := make(map[string]bool, len(signal))
+	priority := func(line string) bool {
+		lower := strings.ToLower(line)
+		for _, marker := range []string{"endpoint:", "endpoints:", "parameter:", "parameters:", "param:", "route:", "url:"} {
+			if strings.Contains(lower, marker) {
+				return true
+			}
+		}
+		return false
+	}
+	fits := func(line string) bool { return used+len(line)+1 <= budget }
+	// Keep the latest endpoint/parameter recon lines first: they commonly occur
+	// at the end of a long archived response, after verbose response evidence.
+	for i := len(signal) - 1; i >= 0; i-- {
+		if priority(signal[i]) && fits(signal[i]) {
+			selected[signal[i]] = true
+			used += len(signal[i]) + 1
+		}
+	}
+	for _, line := range signal {
+		if !selected[line] && !priority(line) && fits(line) {
+			selected[line] = true
+			used += len(line) + 1
+		}
+	}
+	var kept []string
+	for _, line := range signal {
+		if selected[line] {
+			kept = append(kept, line)
+		}
+	}
+	return trimToValidUTF8(head+separator+strings.Join(kept, "\n"), budget)
 }
 
 // boundedContextEnabled reports whether information-complete bounded context

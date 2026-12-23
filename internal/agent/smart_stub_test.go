@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -47,6 +48,21 @@ func TestExtractSecuritySignal_FallsBackToLargerHead(t *testing.T) {
 	}
 	if len(got) <= archiveHeadBytes {
 		t.Fatalf("fallback head (%d) should exceed archiveHeadBytes (%d)", len(got), archiveHeadBytes)
+	}
+}
+
+func TestExtractSecuritySignalKeepsEndpointAndParameterAtTail(t *testing.T) {
+	var body strings.Builder
+	for i := 0; i < 12; i++ {
+		fmt.Fprintf(&body, "HTTP/1.1 500 Internal Server Error (%d) %s\n", i, strings.Repeat("detail ", 24))
+	}
+	body.WriteString("Endpoint: POST /api/v2/accounts/search\n")
+	body.WriteString("Parameter: account_id (JSON body)\n")
+	got := extractSecuritySignal(body.String(), archiveSmartStubBytes)
+	for _, want := range []string{"Endpoint: POST /api/v2/accounts/search", "Parameter: account_id (JSON body)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("smart stub dropped tail recon signal %q; excerpt:\n%s", want, got)
+		}
 	}
 }
 

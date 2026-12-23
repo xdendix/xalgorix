@@ -217,7 +217,7 @@ func (b *WSBridge) handleExtWS(w http.ResponseWriter, r *http.Request) {
 
 		var resp ExtResponse
 		if err := json.Unmarshal(msgBytes, &resp); err != nil {
-			log.Printf("[wsbridge] Invalid JSON from extension: %s", string(msgBytes))
+			log.Printf("[wsbridge] Invalid JSON from extension")
 			continue
 		}
 

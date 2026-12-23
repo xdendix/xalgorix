@@ -66,6 +66,7 @@ func automaticallyVerifyPrioritizedPathXSS(ctxID string, discovery tools.Result)
 
 	checked := make([]string, 0, len(candidates))
 	var checkSummaries []string
+	incomplete := false
 	for _, route := range candidates {
 		checked = append(checked, route.CandidateURL)
 		verification, err := verifyPathTemplateXSS(ctxID, route.CandidateURL)
@@ -86,10 +87,20 @@ func automaticallyVerifyPrioritizedPathXSS(ctxID string, discovery tools.Result)
 			discovery.Output = "AUTOMATED PATH-XSS CONFIRMED on the highest-priority target-served public route. " + verification.Output + "\n\n" + discovery.Output
 			return discovery
 		}
+		if oracleIncomplete, _ := verification.Metadata["xss_oracle_incomplete"].(bool); oracleIncomplete {
+			incomplete = true
+			checkSummaries = append(checkSummaries, fmt.Sprintf("%s: oracle incomplete; result is inconclusive", route.CandidateURL))
+			continue
+		}
 		checkSummaries = append(checkSummaries, fmt.Sprintf("%s: no execution signal", route.CandidateURL))
 	}
 
 	discovery.Metadata["path_xss_auto_checked"] = checked
+	if incomplete {
+		discovery.Metadata["path_xss_auto_incomplete"] = true
+		discovery.Output = fmt.Sprintf("Automated path-XSS check was inconclusive on one or more of %d highest-priority public route(s): %s. Do not treat incomplete browser-oracle results as clean negatives.\n\n%s", len(checked), strings.Join(checkSummaries, "; "), discovery.Output)
+		return discovery
+	}
 	discovery.Output = fmt.Sprintf("Automated path-XSS check found no execution signal on %d highest-priority public route(s): %s. This is a bounded negative result, not proof that every client route is safe.\n\n%s", len(checked), strings.Join(checkSummaries, "; "), discovery.Output)
 	return discovery
 }

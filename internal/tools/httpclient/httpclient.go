@@ -248,7 +248,7 @@ func executeWithContext(contextID string, guard tools.RequestGuard, dialGuard to
 	out.WriteString("--- Response Headers ---\n")
 	for k, vals := range resp.Header {
 		for _, v := range vals {
-			out.WriteString(fmt.Sprintf("%s: %s\n", k, v))
+			out.WriteString(fmt.Sprintf("%s: %s\n", k, redactResponseHeader(k, v)))
 		}
 	}
 
@@ -294,6 +294,27 @@ func executeWithContext(contextID string, guard tools.RequestGuard, dialGuard to
 	}
 
 	return tools.Result{Output: out.String()}, nil
+}
+
+func redactResponseHeader(name, value string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "set-cookie":
+		pair, attrs, hasAttrs := strings.Cut(value, ";")
+		cookieName, _, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		if !ok || strings.TrimSpace(cookieName) == "" {
+			return "[REDACTED]"
+		}
+		if hasAttrs {
+			attrs = ";" + attrs
+		}
+		return strings.TrimSpace(cookieName) + "=***REDACTED***" + attrs
+	case "authorization", "proxy-authorization", "cookie", "x-api-key", "x-auth-token",
+		"x-api-token", "x-access-token", "x-session-token", "x-refresh-token",
+		"x-csrf-token", "x-xsrf-token":
+		return "***REDACTED***"
+	default:
+		return value
+	}
 }
 
 // applyHeaders parses a JSON object and applies each entry as an HTTP header.

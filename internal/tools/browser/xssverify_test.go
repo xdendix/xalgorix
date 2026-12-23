@@ -22,6 +22,7 @@ func TestPathTemplateXSSURL(t *testing.T) {
 
 func TestExecSignalSinkRecordClearAndBound(t *testing.T) {
 	ctxID := "xss-sink-" + t.Name()
+	t.Cleanup(func() { cleanupExecSignalContext(ctxID) })
 	clearExecSignals(ctxID)
 
 	recordExecSignal(ctxID, ExecSignal{Kind: "dialog:alert", Message: "hello", At: time.Now()})
@@ -63,12 +64,13 @@ func TestMatchExecNonce(t *testing.T) {
 
 func TestFinalizeXSSVerdictConfirmedRecordsLedger(t *testing.T) {
 	ctxID := "xss-confirm-" + t.Name()
+	t.Cleanup(func() { cleanupExecSignalContext(ctxID) })
 	sc := scanctx.New(ctxID, "")
 	scanctx.Activate(sc)
 	defer scanctx.Deactivate(ctxID)
 
 	signals := []ExecSignal{{Kind: "dialog:alert", Message: "XV-abc123", URL: "https://app/x"}}
-	res := finalizeXSSVerdict(ctxID, "https://app/search?q=payload", "XV-abc123", "q", signals)
+	res := finalizeXSSVerdict(ctxID, "https://app/search?q=payload", "", "XV-abc123", "q", signals)
 
 	if ok, _ := res.Metadata["xss_confirmed"].(bool); !ok {
 		t.Fatalf("expected xss_confirmed=true, got metadata %#v (output: %s)", res.Metadata, res.Output)
@@ -95,12 +97,13 @@ func TestFinalizeXSSVerdictConfirmedRecordsLedger(t *testing.T) {
 
 func TestFinalizeXSSVerdictNotConfirmed(t *testing.T) {
 	ctxID := "xss-noconfirm-" + t.Name()
+	t.Cleanup(func() { cleanupExecSignalContext(ctxID) })
 	sc := scanctx.New(ctxID, "")
 	scanctx.Activate(sc)
 	defer scanctx.Deactivate(ctxID)
 
 	// Unrelated dialog fired, but not our nonce.
-	res := finalizeXSSVerdict(ctxID, "https://app/x", "XV-zzz", "q",
+	res := finalizeXSSVerdict(ctxID, "https://app/x", "", "XV-zzz", "q",
 		[]ExecSignal{{Kind: "dialog:alert", Message: "cookie consent"}})
 	if ok, _ := res.Metadata["xss_confirmed"].(bool); ok {
 		t.Fatal("expected xss_confirmed=false when the nonce did not fire")
@@ -113,7 +116,7 @@ func TestFinalizeXSSVerdictNotConfirmed(t *testing.T) {
 	}
 
 	// No dialogs at all → guidance to use a dialog payload.
-	res2 := finalizeXSSVerdict(ctxID, "https://app/x", "XV-zzz", "q", nil)
+	res2 := finalizeXSSVerdict(ctxID, "https://app/x", "", "XV-zzz", "q", nil)
 	if ok, _ := res2.Metadata["xss_confirmed"].(bool); ok {
 		t.Fatal("expected xss_confirmed=false with no signals")
 	}
@@ -134,7 +137,7 @@ func TestFinalizeXSSVerdictConfirmsConsoleAndDOMSignals(t *testing.T) {
 			defer scanctx.Deactivate(ctxID)
 
 			signals := []ExecSignal{{Kind: kind, Message: "prefix XV-kind-9 suffix"}}
-			res := finalizeXSSVerdict(ctxID, "https://app/search?q=1", "XV-kind-9", "q", signals)
+			res := finalizeXSSVerdict(ctxID, "https://app/search?q=1", "", "XV-kind-9", "q", signals)
 			if ok, _ := res.Metadata["xss_confirmed"].(bool); !ok {
 				t.Fatalf("expected confirmed for kind %s, got metadata %#v (%s)", kind, res.Metadata, res.Output)
 			}
@@ -236,12 +239,24 @@ func TestFinalizeXSSVerdictRejectsEchoedConsoleAndDOMURL(t *testing.T) {
 		{Kind: "console:log", Message: "Final Canonical URL: " + rawURL},
 		{Kind: "dom:marker", Message: "404 " + rawURL},
 	}
-	if res := finalizeXSSVerdict(ctxID, rawURL, "580911506", "path", fp); res.Metadata["xss_confirmed"] == true {
+	if res := finalizeXSSVerdict(ctxID, rawURL, "", "580911506", "path", fp); res.Metadata["xss_confirmed"] == true {
 		t.Fatalf("expected FP rejected, got %#v", res)
 	}
 	exact := []ExecSignal{{Kind: "console:log", Message: "580911506"}}
-	if res := finalizeXSSVerdict(ctxID, rawURL, "580911506", "path", exact); res.Metadata["xss_confirmed"] != true {
+	if res := finalizeXSSVerdict(ctxID, rawURL, "", "580911506", "path", exact); res.Metadata["xss_confirmed"] != true {
 		t.Fatalf("expected exact console marker confirmed, got %#v", res)
+	}
+	if res := finalizeXSSVerdict(ctxID, "https://app/x", "q=580911506", "580911506", "q",
+		[]ExecSignal{{Kind: "dom:marker", Message: "580911506"}}); res.Metadata["xss_confirmed"] == true {
+		t.Fatalf("POST body reflected into the DOM must not confirm, got %#v", res)
+	}
+	if res := finalizeXSSVerdict(ctxID, "https://app/x?q=580911506", "", "580911506", "q",
+		[]ExecSignal{{Kind: "dialog:alert", Message: "https://app/x?q=580911506"}}); res.Metadata["xss_confirmed"] == true {
+		t.Fatalf("alert(location.href) echo must not confirm, got %#v", res)
+	}
+	if res := finalizeXSSVerdict(ctxID, "https://app/x?q=%3Cscript%3Ealert%28%27580911506%27%29%3C%2Fscript%3E", "", "580911506", "q",
+		[]ExecSignal{{Kind: "dialog:alert", Message: "580911506"}}); res.Metadata["xss_confirmed"] != true {
+		t.Fatalf("a real dialog oracle must remain confirmable, got %#v", res)
 	}
 }
 
@@ -270,10 +285,33 @@ func TestFilterExecSignalsPOSTDoubleEncodeAndFragment(t *testing.T) {
 	if got := filterExecSignals(frag, "XV-frag99", "https://app/x#XV-frag99", ""); len(got) != 1 {
 		t.Fatalf("fragment-only nonce must not suppress signal, got %#v", got)
 	}
+	if got := filterExecSignals([]ExecSignal{{Kind: "dialog:alert", Message: "https://app/x?q=XV-post99"}}, "XV-post99", "https://app/x?q=XV-post99", ""); len(got) != 0 {
+		t.Fatalf("full URL echo in dialog must be filtered, got %#v", got)
+	}
+	echoCases := []struct {
+		name, nonce, rawURL, message string
+	}{
+		{"location search preserves plus", "XV-plus99", "https://app/x?q=XV-plus99+value", "?q=XV-plus99 value"},
+		{"fragment", "XV-frag99", "https://app/x#XV-frag99", "https://app/x/#XV-frag99"},
+		{"trailing slash path", "XV-path99", "https://app/x/XV-path99/", "https://app/x/XV-path99"},
+		{"triple encoded query", "XV-99", "https://app/x?q=%252558%252556-99", "https://app/x?q=XV-99"},
+	}
+	for _, tc := range echoCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := filterExecSignals([]ExecSignal{{Kind: "dialog:alert", Message: tc.message}}, tc.nonce, tc.rawURL, "")
+			if len(got) != 0 {
+				t.Fatalf("dialog echo should be filtered: %#v", got)
+			}
+		})
+	}
+	if got := filterExecSignals([]ExecSignal{{Kind: "console:log", Message: "XV-frag99"}}, "XV-frag99", "https://app/x#XV-frag99", ""); len(got) != 1 {
+		t.Fatalf("real fragment execution oracle must remain eligible, got %#v", got)
+	}
 }
 
 func TestExecSignalDropsStaleGen(t *testing.T) {
 	ctxID := "xss-gen-" + t.Name()
+	t.Cleanup(func() { cleanupExecSignalContext(ctxID) })
 	gen1 := clearExecSignals(ctxID)
 	gen2 := clearExecSignals(ctxID)
 	recordExecSignal(ctxID, ExecSignal{Kind: "dialog:alert", Message: "stale-nonce", Gen: gen1})
@@ -281,5 +319,71 @@ func TestExecSignalDropsStaleGen(t *testing.T) {
 	got := execSignalsFor(ctxID)
 	if len(got) != 1 || got[0].Message != "fresh-nonce" {
 		t.Fatalf("expected only fresh-nonce, got %#v", got)
+	}
+}
+
+func TestExecSignalGenerationUsesEventNonce(t *testing.T) {
+	ctxID := "xss-gen-nonce-" + t.Name()
+	t.Cleanup(func() { cleanupExecSignalContext(ctxID) })
+	oldGen := clearExecSignals(ctxID)
+	if !registerExecSignalNonce(ctxID, "alert", oldGen) {
+		t.Fatal("expected old nonce registration")
+	}
+	newGen := clearExecSignals(ctxID)
+	if !registerExecSignalNonce(ctxID, "XV-new002", newGen) {
+		t.Fatal("expected new nonce registration")
+	}
+	if got := execSignalGenForMessage(ctxID, "delayed alert event"); got != oldGen {
+		t.Fatalf("delayed old event got generation %d, want %d", got, oldGen)
+	}
+	if got := execSignalGenForMessage(ctxID, "alert XV-new002 event"); got != newGen {
+		t.Fatalf("current event got generation %d, want %d", got, newGen)
+	}
+	if got := execSignalGenForMessage(ctxID, "XV-old001 XV-new002 event"); got != newGen {
+		t.Fatalf("same-length nonce match got generation %d, want newest %d", got, newGen)
+	}
+	if registerExecSignalNonce(ctxID, "alert", newGen) {
+		t.Fatal("reused nonce must be rejected")
+	}
+}
+
+func TestDuplicateExecNonceDoesNotClearActiveSignalsOrAdvanceGeneration(t *testing.T) {
+	ctxID := "xss-dup-nonce-" + t.Name()
+	t.Cleanup(func() { cleanupExecSignalContext(ctxID) })
+	gen, ok := beginExecSignalVerification(ctxID, "XV-active-99")
+	if !ok {
+		t.Fatal("initial nonce reservation failed")
+	}
+	recordExecSignal(ctxID, ExecSignal{Kind: "dialog:alert", Message: "XV-active-99", Gen: gen})
+	duplicateGen, ok := beginExecSignalVerification(ctxID, "XV-active-99")
+	if ok {
+		t.Fatal("duplicate nonce was accepted")
+	}
+	if duplicateGen != gen {
+		t.Fatalf("duplicate nonce advanced generation to %d, want %d", duplicateGen, gen)
+	}
+	if got := execSignalsFor(ctxID); len(got) != 1 || got[0].Message != "XV-active-99" {
+		t.Fatalf("duplicate nonce cleared the active execution signal: %#v", got)
+	}
+}
+
+func TestCleanupExecSignalContextDropsAllState(t *testing.T) {
+	ctxID := "xss-cleanup-" + t.Name()
+	if gen, ok := beginExecSignalVerification(ctxID, "XV-cleanup-99"); !ok {
+		t.Fatal("nonce reservation failed")
+	} else {
+		recordExecSignal(ctxID, ExecSignal{Kind: "dialog:alert", Message: "XV-cleanup-99", Gen: gen})
+	}
+	cleanupExecSignalContext(ctxID)
+	execSignalsMu.Lock()
+	defer execSignalsMu.Unlock()
+	if _, ok := execSignals[ctxID]; ok {
+		t.Fatal("signal entries were not cleaned")
+	}
+	if _, ok := execSignalGen[ctxID]; ok {
+		t.Fatal("generation entry was not cleaned")
+	}
+	if _, ok := execSignalNonces[ctxID]; ok {
+		t.Fatal("nonce entries were not cleaned")
 	}
 }
